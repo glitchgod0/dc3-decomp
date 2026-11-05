@@ -568,8 +568,8 @@ This folder is scary, it works but i am scared.
 - Synth.cpp
 - SynthSample.cpp
 - ThreeDSound.cpp
-- Utl.cpp (X)
-- VorbisReader.cpp (X)
+- Utl.cpp
+- VorbisReader.cpp
 - WavMgr.cpp
 - WavReader.cpp
 
@@ -629,7 +629,7 @@ This folder is scary, it works but i am scared.
 - UIListCustom.cpp
 - UIListDir.cpp
 - UIListHighlight.cpp
-- UIListLabel.cpp (X)
+- UIListLabel.cpp
 - UIListMesh.cpp
 - UIListProvider.cpp
 - UIListSlot.cpp
@@ -686,7 +686,7 @@ This folder is scary, it works but i am scared.
 - MemMgr.cpp
 - MemPoint.cpp
 - MemStats.cpp
-- MemStream.cpp (X)
+- MemStream.cpp
 - MemTrack.cpp
 - MemTracker.cpp
 - MultiTempoTempoMap.cpp

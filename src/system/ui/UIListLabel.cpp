@@ -5,6 +5,7 @@
 #include "ui/UILabel.h"
 #include "ui/UIListSlot.h"
 #include "utl/Symbol.h"
+#include <malloc.h>
 
 #pragma region UIListLabel
 
