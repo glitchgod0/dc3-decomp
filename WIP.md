@@ -525,7 +525,7 @@ This folder is scary, it works but i am scared.
 - ADSR.cpp
 - AudioDucker.cpp
 - BinkReader.cpp
-- ByteGrinder.cpp (X)
+- ByteGrinder.cpp
 - Emitter.cpp
 - Faders.cpp
 - FxSend.cpp
