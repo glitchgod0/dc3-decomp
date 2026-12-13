@@ -69,7 +69,7 @@ void CheckDistortionOpts(RndMat *mat, ShaderOptions &opts) {
 
 void CheckDistortion(RndMat *mat) {
     RndSpline *spline = RndSpline::GlobalDefaultSpline();
-    if (spline && !mat->NeverFitToSpline() && !spline->Manual()
+    if (spline && !mat->NeverFitToSpline() && !spline->IsManual()
         && spline->NumCtrlPts() >= 2U) {
         spline->PrepareShader();
     }
@@ -84,7 +84,9 @@ void SetColorWriteMask(const ShaderOptions &opts, RndMat *mat) {
     bool hdr = opts.hdr;
     bool offscreen = TheNgRnd.Offscreen();
     bool alpha = mat->AlphaWrite();
-    alpha = !mat->ForceAlphaWrite() && hdr || offscreen || alpha;
+    if (!mat->ForceAlphaWrite()) {
+        alpha = hdr || offscreen || alpha;
+    }
     TheRenderState.SetColorWriteMask(
         alpha ? RndRenderState::kAllChannels : RndRenderState::kColorOnly
     );
@@ -131,36 +133,36 @@ void CheckExtrude() {
 
 void RndShader::Init() {
     sShaders[kBloomShader] = &gShaderSimple;
-    sShaders[kDepthVolumeShader] = &gShaderDepthVolume;
     sShaders[kBloomGlareShader] = &gShaderSimple;
     sShaders[kBlurShader] = &gShaderSimple;
+    sShaders[kDepthVolumeShader] = &gShaderDepthVolume;
     sShaders[kDownsampleDepthShader] = &gShaderSimple;
+    sShaders[kDownsampleShader] = &gShaderSimple;
     sShaders[kDownsample4xShader] = &gShaderSimple;
     sShaders[kDrawRectShader] = &gShaderDrawRect;
-    sShaders[kDownsampleShader] = &gShaderSimple;
-    sShaders[kMultimeshShader] = &gShaderMultimesh;
-    sShaders[kFurShader] = &gShaderFur;
     sShaders[kErrorShader] = &gShaderSimple;
+    sShaders[kFurShader] = &gShaderFur;
     sShaders[kLineNozShader] = &gShaderSimple;
-    sShaders[kMovieShader] = &gShaderSimple;
-    sShaders[kMultimeshBBShader] = &gShaderMultimesh;
     sShaders[kLineShader] = &gShaderSimple;
-    sShaders[kShadowmapShader] = &gShaderSimple;
-    sShaders[kPostprocessErrorShader] = &gShaderSimple;
-    sShaders[kPlayerDepthVisShader] = &gShaderSimple;
+    sShaders[kMovieShader] = &gShaderSimple;
+    sShaders[kMultimeshShader] = &gShaderMultimesh;
+    sShaders[kMultimeshBBShader] = &gShaderMultimesh;
     sShaders[kParticlesShader] = &gShaderParticles;
-    sShaders[kPlayerDepthShellShader] = &gShaderSimple;
-    sShaders[kSyncTrackShader] = &gShaderSyncTrack;
+    sShaders[kPostprocessErrorShader] = &gShaderSimple;
+    sShaders[kPostprocessShader] = &gShaderPostProc;
+    sShaders[kShadowmapShader] = &gShaderSimple;
     sShaders[kStandardShader] = &gShaderStandard;
     sShaders[kStandardBBShader] = &gShaderStandard;
-    sShaders[kPostprocessShader] = &gShaderPostProc;
+    sShaders[kSyncTrackShader] = &gShaderSyncTrack;
+    sShaders[kSyncTrackChargeEffectShader] = &gShaderSyncTrack;
+    sShaders[kUnwrapUVShader] = &gShaderUnwrapUV;
+    sShaders[kVelocityCameraShader] = &gShaderVelocityCamera;
+    sShaders[kVelocityObjectShader] = &gShaderVelocity;
+    sShaders[kPlayerDepthVisShader] = &gShaderSimple;
+    sShaders[kPlayerDepthShellShader] = &gShaderSimple;
     sShaders[kPlayerDepthShell2Shader] = &gShaderSimple;
     sShaders[kDepthBuffer3DShader] = &gShaderSimple;
     sShaders[kYUVtoRGBShader] = &gShaderSimple;
-    sShaders[kSyncTrackChargeEffectShader] = &gShaderSyncTrack;
-    sShaders[kVelocityCameraShader] = &gShaderVelocityCamera;
-    sShaders[kUnwrapUVShader] = &gShaderUnwrapUV;
-    sShaders[kVelocityObjectShader] = &gShaderVelocity;
     sShaders[kYUVtoBlackAndWhiteShader] = &gShaderSimple;
     sShaders[kPlayerGreenScreenShader] = &gShaderSimple;
     sShaders[kPlayerDepthGreenScreenShader] = &gShaderSimple;
@@ -170,7 +172,7 @@ void RndShader::Init() {
     sShaders[kAllWhiteShader] = &gShaderStandard;
 }
 
-void RndShader::SelectConfig(RndMat *mat, ShaderType shader_type, bool b3) {
+void RndShader::SelectConfig(RndMat *mat, ShaderType shader_type, bool precache) {
     MILO_ASSERT(shader_type >= ShaderType(0) && shader_type < kMaxShaderTypes, 0x1BB);
     if (TheRnd.DrawMode() == Rnd::kDrawShadowDepth) {
         shader_type = kShadowmapShader;
@@ -179,23 +181,28 @@ void RndShader::SelectConfig(RndMat *mat, ShaderType shader_type, bool b3) {
     } else if (TheShaderMgr.DepthVolume()) {
         shader_type = kDepthVolumeShader;
     }
-    if (!b3) {
+    if (!precache) {
         if (TheLoadMgr.EditMode() || !UsingCD()) {
             if (!DisplayMatShaderFlagsError(mat, shader_type)) {
+                bool metaMat = false;
                 if (mat && TheShaderMgr.GetShowMetaMatErrors()) {
-                    bool metaMat = !mat->GetMetaMaterial();
-                    if (metaMat) {
-                        shader_type = shader_type == kPostprocessShader
-                            ? kPostprocessErrorShader
-                            : kErrorShader;
-                    }
+                    metaMat = !mat->GetMetaMaterial();
                 }
+
+                if (metaMat) {
+                pick:
+                    shader_type = shader_type == kPostprocessShader
+                        ? kPostprocessErrorShader
+                        : kErrorShader;
+                }
+            } else {
+                goto pick;
             }
         }
     }
     RndShader *shader = sShaders[shader_type];
     MILO_ASSERT(shader, 0x1D3);
-    shader->Select(mat, shader_type, b3);
+    shader->Select(mat, shader_type, precache);
 }
 
 void RndShader::CheckForceCull(ShaderType s) {
@@ -395,11 +402,7 @@ u64 RndShaderParticles::CalcShaderOpts(NgMat *mat, ShaderType shader_type, bool 
     opts.colorXfm = precache ? mat->ColorXfm() : env->UseColorXfm();
     opts.intensify = mat->Intensify();
     if (fade) {
-        const Hmx::Color &fadeColor = mat->FadeColor();
-        TheShaderMgr.SetPConstant(
-            kPShader_FadeColor,
-            Vector4(fadeColor.red, fadeColor.green, fadeColor.blue, fadeColor.alpha)
-        );
+        TheShaderMgr.SetPConstant(kPShader_FadeColor, mat->FadeColor());
         opts.fade = mat->GetFadeType();
     }
     if (mat->GetRefractEnabled(precache) && mat->GetRefractNormalMap()) {
@@ -484,11 +487,7 @@ u64 RndShaderMultimesh::CalcShaderOpts(NgMat *mat, ShaderType shader_type, bool 
     }
     opts.toneMapping = env->GetUseToneMapping();
     if (fade) {
-        const Hmx::Color &fadeColor = mat->FadeColor();
-        TheShaderMgr.SetPConstant(
-            kPShader_FadeColor,
-            Vector4(fadeColor.red, fadeColor.green, fadeColor.blue, fadeColor.alpha)
-        );
+        TheShaderMgr.SetPConstant(kPShader_FadeColor, mat->FadeColor());
         opts.fade = mat->GetFadeType();
     }
     CheckDistortionOpts(mat, opts);
@@ -591,11 +590,7 @@ u64 RndShaderStandard::CalcShaderOpts(NgMat *mat, ShaderType shader_type, bool p
     }
     opts.toneMapping = env->GetUseToneMapping();
     if (fade && !opts.fog) {
-        const Hmx::Color &fadeColor = mat->FadeColor();
-        TheShaderMgr.SetPConstant(
-            kPShader_FadeColor,
-            Vector4(fadeColor.red, fadeColor.green, fadeColor.blue, fadeColor.alpha)
-        );
+        TheShaderMgr.SetPConstant(kPShader_FadeColor, mat->FadeColor());
         opts.fade = mat->GetFadeType();
     }
     CheckDistortionOpts(mat, opts);
@@ -768,13 +763,8 @@ void RndShaderUnwrapUV::Select(RndMat *mat, ShaderType s, bool b) {
         ngMat->SetupShader(TheShaderMgr.AllowPerPixel(), true);
         ShaderOptions opts(CalcShaderOpts(ngMat, s, b));
         TheRenderState.SetColorWriteMask(7);
-        const Hmx::Color &color = mat->GetColor();
-        TheShaderMgr.SetVConstant(
-            kVShader_AmbientCol, Vector4(color.red, color.green, color.blue, color.alpha)
-        );
-        TheShaderMgr.SetPConstant(
-            kPShader_AmbientCol, Vector4(color.red, color.green, color.blue, color.alpha)
-        );
+        TheShaderMgr.SetVConstant(kVShader_AmbientCol, mat->GetColor());
+        TheShaderMgr.SetPConstant(kPShader_AmbientCol, mat->GetColor());
         CheckForceCull(s);
         Cache(s, opts, mat);
     }
@@ -911,11 +901,7 @@ u64 RndShaderFur::CalcShaderOpts(NgMat *mat, ShaderType shader_type, bool precac
         fade = env->FadeOut() && env->FadeEnd() != env->FadeStart();
     }
     if (fade && !opts.fog) {
-        const Hmx::Color &fadeColor = mat->FadeColor();
-        TheShaderMgr.SetPConstant(
-            kPShader_FadeColor,
-            Vector4(fadeColor.red, fadeColor.green, fadeColor.blue, fadeColor.alpha)
-        );
+        TheShaderMgr.SetPConstant(kPShader_FadeColor, mat->FadeColor());
         opts.fade = mat->GetFadeType();
     }
     opts.showShaderCost = TheRnd.ShowShaderCost();
@@ -1005,11 +991,7 @@ u64 RndShaderSyncTrack::CalcShaderOpts(NgMat *mat, ShaderType shader_type, bool 
     }
     opts.toneMapping = env->GetUseToneMapping();
     if (fade && !opts.fog) {
-        const Hmx::Color &fadeColor = mat->FadeColor();
-        TheShaderMgr.SetPConstant(
-            kPShader_FadeColor,
-            Vector4(fadeColor.red, fadeColor.green, fadeColor.blue, fadeColor.alpha)
-        );
+        TheShaderMgr.SetPConstant(kPShader_FadeColor, mat->FadeColor());
         opts.fade = mat->GetFadeType();
     }
     opts.showShaderCost = TheRnd.ShowShaderCost();

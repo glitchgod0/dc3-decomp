@@ -342,7 +342,7 @@ MatShaderOptions GetDefaultMatShaderOpts(const Hmx::Object *obj, RndMat *mat) {
             } else {
                 const RndFlare *flare = dynamic_cast<const RndFlare *>(obj);
                 if (flare) {
-                    if (flare->GetMat() == mat) {
+                    if (flare->Mat() == mat) {
                         opts.shaderType = kDrawRectShader;
                     }
                 }
@@ -1170,10 +1170,11 @@ void SetBloomBlurWeights(bool b1, float texWidth, float texHeight) {
             x = 0;
             y = sFloats2[i] * div3;
         }
-        TheShaderMgr.SetPConstant((PShaderConstant)(0x8A + i), Vector4(x, y, 1, 1));
         TheShaderMgr.SetPConstant(
-            (PShaderConstant)(0x9A + i),
-            Vector4(sFloats1[i], sFloats1[i], sFloats1[i], sFloats1[i])
+            (PShaderConstant)(kPShader_BlurSampleOffsets + i), Vector4(x, y, 1, 1)
+        );
+        TheShaderMgr.SetPConstant(
+            (PShaderConstant)(kPShader_BlurSampleWeights + i), sFloats1[i]
         );
     }
 }
@@ -1221,9 +1222,11 @@ void SetBloomBlurWeightsStreak(bool b1, float f2, float f3, float f4, int pass, 
             x = -cur * sinRad * rnddiv;
             y = cur * cosRad;
         }
-        TheShaderMgr.SetPConstant((PShaderConstant)(0x8A + i), Vector4(x, y, 1, 1));
         TheShaderMgr.SetPConstant(
-            (PShaderConstant)(0x9A + i), Vector4(fc0[i], fc0[i], fc0[i], fc0[i])
+            (PShaderConstant)(kPShader_BlurSampleOffsets + i), Vector4(x, y, 1, 1)
+        );
+        TheShaderMgr.SetPConstant(
+            (PShaderConstant)(kPShader_BlurSampleWeights + i), fc0[i]
         );
     }
 }
@@ -1723,10 +1726,10 @@ void RndScaleObject(Hmx::Object *obj, float scale, float frameScale) {
     }
     RndLine *line = dynamic_cast<RndLine *>(obj);
     if (line) {
-        line->SetWidth(line->GetWidth() * scale);
+        line->SetWidth(line->Width() * scale);
         for (int i = 0; i < line->NumPoints(); i++) {
             Vector3 pos;
-            Scale(line->PointAt(i).v, scale, pos);
+            Scale(line->PointPos(i), scale, pos);
             line->SetPointPos(i, pos);
         }
         return;

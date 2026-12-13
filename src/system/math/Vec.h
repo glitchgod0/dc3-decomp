@@ -70,8 +70,8 @@ public:
 
     // const float* AsArray() const;
     // float* AsArray();
-    // Vector2 &AsVector2();
-    // const Vector2 &AsVector2() const;
+    Vector2 &AsVector2() { return reinterpret_cast<Vector2 &>(*this); }
+    const Vector2 &AsVector2() const { return reinterpret_cast<const Vector2 &>(*this); }
 
     static const Vector3 &GetXAxis() { return sX; }
     static const Vector3 &GetYAxis() { return sY; }
@@ -129,13 +129,23 @@ public:
         MILO_ASSERT_RANGE(i, 0, 4, 0x1AC);
         return *(&x + i);
     }
-    // public: float& operator[](int32_t);
+    float &operator[](int i) {
+        MILO_ASSERT_RANGE(i, 0, 4, 0x1AC);
+        return *(&x + i);
+    }
 
-    // public: float Dot3(const Vector4&) const;
-    // public: float Dot4(const Vector4&) const;
-    // public: void Zero();
+    float Dot3(const Vector4 &rhs) const { return x * rhs.x + y * rhs.y + z * rhs.z; }
+    float Dot4(const Vector4 &rhs) const {
+        return x * rhs.x + y * rhs.y + z * rhs.z + w * rhs.w;
+    }
+
+    void Zero() { x = y = z = w = 0; }
+
     // public: const float* operator const float *() const;
-    // public: bool operator==(const Vector4&) const;
+
+    bool operator==(const Vector4 &v) const {
+        return x == v.x && y == v.y && z == v.z && w == v.w;
+    }
 
     const Vector3 &AsVector3() const { return reinterpret_cast<const Vector3 &>(*this); }
     Vector3 &AsVector3() { return reinterpret_cast<Vector3 &>(*this); }

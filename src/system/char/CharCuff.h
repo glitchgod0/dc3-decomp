@@ -26,9 +26,15 @@ public:
 
     OBJ_MEM_OVERLOAD(0x1A)
     NEW_OBJ(CharCuff)
+    REGISTER_OBJ(CharCuff)
+
+    // public: void Deform(SyncMeshCB*, FileMerger*);
 
 protected:
     CharCuff();
+
+    // protected: void DeformMesh(RndMesh*, const int32_t, SyncMeshCB*);
+    float Eccentricity(const Vector2 &) const;
 
     // offset0, radius0, offset1, radius1, offset2, radius2, outer_radius
     // offset0: "Inner offset, usually negative, the inside of the cuff"

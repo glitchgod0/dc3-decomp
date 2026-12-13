@@ -856,6 +856,10 @@ void HamDirector::StartStopVisualizer() {
     }
 }
 
+NOINLINE void CopyPostProc(ObjPtr<RndPostProc> &dst, const ObjPtr<RndPostProc> &src) {
+    dst = src.Ptr();
+}
+
 void HamDirector::UpdatePlayerFreestyle(bool run) {
     if (run != mPlayerFreestyle) {
         static Symbol in_freestyle("in_freestyle");
@@ -863,8 +867,8 @@ void HamDirector::UpdatePlayerFreestyle(bool run) {
         mPlayerFreestyle = run;
         if (mPlayerFreestyle) {
             mVizNumSec = 0;
-            mPrevForcePostProc = mForcePostProc;
-            mForcePostProc = mVizStartPostProc;
+            CopyPostProc(mPrevForcePostProc, mForcePostProc);
+            CopyPostProc(mForcePostProc, mVizStartPostProc);
             mForcePostProcBlend = 0;
             mForcePostProcBlendRate = 0.625f;
             if (GetWorld()) {
@@ -1494,7 +1498,7 @@ void HamDirector::EnableFacialAnimation() {
 
 Symbol HamDirector::ClosestMove() {
     Symbol out = mClip;
-    char buf[256];
+    char buf[272];
     Difficulty playerDiff = TheGameData->Player(0)->GetDifficulty();
     if (playerDiff != kDifficultyExpert) {
         if (mSongAnims[playerDiff]) {
@@ -1686,7 +1690,7 @@ DataNode HamDirector::OnToggleDebugInterests(DataArray *msg) {
     for (int i = 0; i < 2; i++) {
         HamCharacter *hc = GetCharacter(i);
         if (hc) {
-            hc->SetDebugDrawInterestObjects(!hc->DebugDrawInterestObjects());
+            hc->SetDebugDrawInterestObjects(!hc->GetDebugDrawInterestObjects());
         }
     }
     return 0;
@@ -2342,7 +2346,7 @@ void HamDirector::PlayNextShot() {
             HamCamShot *shot = mNextShot;
             mNextShot = nullptr;
             if (shot && strstr(shot->Category().Str(), "dc")) {
-                float frames = (float)shot->MinTime() + shot->ZeroTime();
+                float frames = (float)shot->mMinTime + shot->mZeroTime;
                 shot->ConvertFrames(frames);
                 mNextShotSec = TheTaskMgr.Seconds(TaskMgr::kTaskTRVideo) + frames;
             } else if (mCurShot && strneq(mCurShot->Category().Str(), "dc_", 3)) {
@@ -2936,7 +2940,7 @@ void HamDirector::OnPopulateMoves() {
                     FileMerger::Merger fm(mMoveMerger);
                     fm.name = transition_charclips;
                     fm.dir = clipDir;
-                    fm.subdirs = MergeFilter::kAllSubdirs;
+                    fm.subdirs = MergeFilter::kMergeAll;
                     fm.preclear = true;
                     fm.Select(fp, true);
                     mMoveMerger->Mergers().push_back(fm);
@@ -2948,7 +2952,7 @@ void HamDirector::OnPopulateMoves() {
                 FileMerger::Merger fm(mMoveMerger);
                 fm.name = charclips;
                 fm.dir = clipDir;
-                fm.subdirs = MergeFilter::kAllSubdirs;
+                fm.subdirs = MergeFilter::kMergeAll;
                 fm.preclear = true;
                 fm.Select(fp, true);
                 mMoveMerger->Mergers().push_back(fm);
@@ -2963,7 +2967,7 @@ void HamDirector::OnPopulateMoves() {
                 FileMerger::Merger fm(mMoveMerger);
                 fm.name = hammoves;
                 fm.dir = moveDir;
-                fm.subdirs = MergeFilter::kAllSubdirs;
+                fm.subdirs = MergeFilter::kMergeAll;
                 fm.preclear = true;
                 fm.Select(fp, true);
                 mMoveMerger->Mergers().push_back(fm);

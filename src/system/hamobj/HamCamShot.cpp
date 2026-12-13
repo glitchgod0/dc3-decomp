@@ -231,10 +231,10 @@ void HamCamShot::StartAnim() {
         Target &target = *it;
         if (!target.mTarget.Null()) {
             auto cache = CreateTargetCache(target.mTarget);
-            Character *theChar = dynamic_cast<Character *>(cache->unk4);
+            Character *theChar = dynamic_cast<Character *>(cache->target);
             if (theChar) {
                 theChar->SetSelfShadow(target.mSelfShadow);
-                theChar->SetLodType((LODType)target.mForceLOD);
+                theChar->SetForceLod(target.mForceLOD);
                 static Message msg("play_group", 0, 0, 0, 0, 0);
                 msg[0] = theChar;
                 msg[1] = target.mAnimGroup;
@@ -243,7 +243,7 @@ void HamCamShot::StartAnim() {
                 msg[4] = target.mForwardEvent;
                 HandleType(msg);
                 if (target.mEnvOverride) {
-                    cache->unk8 = theChar->GetEnv();
+                    cache->environment = theChar->GetEnv();
                     theChar->SetEnv(target.mEnvOverride);
                 }
             }
@@ -293,8 +293,8 @@ bool HamCamShot::IterateNextShot() {
 void HamCamShot::Target::Store(HamCamShot *shot) {
     if (!mTarget.Null()) {
         std::list<TargetCache>::iterator it = shot->CreateTargetCache(mTarget);
-        if (it->unk4) {
-            mTo = it->unk4->LocalXfm();
+        if (it->target) {
+            mTo = it->target->LocalXfm();
         }
         HamCamShot::sCache.erase(it);
     }
@@ -310,14 +310,14 @@ void HamCamShot::Target::UpdateTarget(Symbol s, HamCamShot *shot) {
 
 std::list<HamCamShot::TargetCache>::iterator HamCamShot::CreateTargetCache(Symbol s) {
     sCache.push_front(TargetCache());
-    sCache.front().unksym = s;
-    sCache.front().unk4 = FindTarget(s);
+    sCache.front().name = s;
+    sCache.front().target = FindTarget(s);
     return sCache.begin();
 }
 
 std::list<HamCamShot::TargetCache>::iterator HamCamShot::GetTargetCache(Symbol s) {
     FOREACH (it, sCache) {
-        if (s == it->unksym) {
+        if (s == it->name) {
             return it;
         }
     }
@@ -535,14 +535,14 @@ void HamCamShot::EndAnim() {
             Target &target = *it;
             if (!target.mTarget.Null()) {
                 auto cacheIt = GetTargetCache(target.mTarget);
-                if (target.mTeleport && target.mReturn && cacheIt->unk4) {
-                    TeleportTarget(cacheIt->unk4, cacheIt->unkxfm, true);
+                if (target.mTeleport && target.mReturn && cacheIt->target) {
+                    TeleportTarget(cacheIt->target, cacheIt->xfm, true);
                 }
-                Character *c = dynamic_cast<Character *>(cacheIt->unk4);
+                Character *c = dynamic_cast<Character *>(cacheIt->target);
                 if (c) {
-                    c->SetLodType(kLODPerFrame);
+                    c->SetForceLod(kLODPerFrame);
                     if (target.mEnvOverride) {
-                        c->SetEnv(cacheIt->unk8);
+                        c->SetEnv(cacheIt->environment);
                     }
                 }
                 sCache.erase(cacheIt);
@@ -664,8 +664,8 @@ void HamCamShot::Reteleport(const Vector3 &vOffset, bool checkTeleportFlag, Symb
         if (!t11.mTarget.Null() && (!checkTeleportFlag || t11.mTeleport)
             && (s == gNullStr || s == t11.mTarget)) {
             auto cacheItr = CreateTargetCache(t11.mTarget);
-            if (cacheItr->unk4) {
-                cacheItr->unkxfm = cacheItr->unk4->LocalXfm();
+            if (cacheItr->target) {
+                cacheItr->xfm = cacheItr->target->LocalXfm();
                 Transform tfe0 = t6.mTo;
                 static Symbol player0("player0");
                 static Symbol player1("player1");
@@ -704,7 +704,7 @@ void HamCamShot::Reteleport(const Vector3 &vOffset, bool checkTeleportFlag, Symb
                 Transform tf120;
                 Multiply(tfe0, WorldXfm(), tf120);
                 tf120.v += vOffset;
-                TeleportTarget(cacheItr->unk4, tf120, false);
+                TeleportTarget(cacheItr->target, tf120, false);
             }
         }
     }
@@ -717,8 +717,9 @@ void HamCamShot::FlipTargetAnimGroups() {
     auto it = mTargets.begin();
     for (; it != mTargets.end() && it->mTarget != player0; ++it)
         ;
-    auto it2 = mTargets.begin();
-    for (; it2 != mTargets.end() && it2->mTarget != player1; ++it2)
+    auto &t = mTargets;
+    auto it2 = t.begin();
+    for (; it2 != t.end() && it2->mTarget != player1; ++it2)
         ;
     if (it != mTargets.end()) {
         it->mTarget = player1;
@@ -762,24 +763,12 @@ void HamCamShot::UpdateTargetsFlipped() {
                          || (mPlayerFlag == kHamPlayer0 && targetIdx % 2 == 1))
                         && character) {
                         if (clips) {
-                            Hmx::Object *findIntro =
-                                clips->Find<Hmx::Object>("crewbattle_intro", false);
-
-                            if (findIntro) {
+                            if (clips->Find<Hmx::Object>("crewbattle_intro", false)) {
                                 t.mAnimGroup = crewbattle_intro;
-                            } else {
-                                findIntro =
-                                    clips->Find<Hmx::Object>("BattleIntro", false);
-                                if (findIntro) {
-                                    t.mAnimGroup = BattleIntro;
-                                } else {
-                                    findIntro = clips->Find<Hmx::Object>(
-                                        "crew_battle_intro", false
-                                    );
-                                    if (findIntro) {
-                                        t.mAnimGroup = crew_battle_intro;
-                                    }
-                                }
+                            } else if (clips->Find<Hmx::Object>("BattleIntro", false)) {
+                                t.mAnimGroup = BattleIntro;
+                            } else if (clips->Find<Hmx::Object>("crew_battle_intro", false)) {
+                                t.mAnimGroup = crew_battle_intro;
                             }
                         }
                     }

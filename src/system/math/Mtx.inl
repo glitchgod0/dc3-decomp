@@ -15,7 +15,6 @@ inline BinStream &operator>>(BinStream &bs, Hmx::Matrix3 &mtx) {
 }
 
 void Interp(const Hmx::Matrix3 &, const Hmx::Matrix3 &, float, Hmx::Matrix3 &);
-void Multiply(const Hmx::Matrix3 &, const Hmx::Matrix3 &, Hmx::Matrix3 &);
 
 inline void Normalize(const Hmx::Matrix3 &in, Hmx::Matrix3 &out) {
     Normalize(in.y, out.y);
@@ -36,7 +35,14 @@ inline void NormalizeAboutY(Hmx::Matrix3 &mtx) {
     Cross(mtx.y, mtx.z, mtx.x);
 }
 
+// per RB3, this version uses Dot products...
 inline void Multiply(const Hmx::Matrix3 &m, const Vector3 &v, Vector3 &vout) {
+    vout.Set(Dot(m.x, v), Dot(m.y, v), Dot(m.z, v));
+}
+
+// but this version got the funny paired singles treatment
+// so idk what this version could be
+inline void Multiply(const Vector3 &v, const Hmx::Matrix3 &m, Vector3 &vout) {
     vout.Set(
         m.x.x * v.x + m.y.x * v.y + m.z.x * v.z,
         m.x.y * v.x + m.y.y * v.y + m.z.y * v.z,
@@ -44,12 +50,18 @@ inline void Multiply(const Hmx::Matrix3 &m, const Vector3 &v, Vector3 &vout) {
     );
 }
 
-inline void Multiply(const Vector3 &v, const Hmx::Matrix3 &m, Vector3 &vout) {
-    vout.Set(
-        m.x.x * v.x + m.y.x * v.y + m.z.x * v.z,
-        m.x.y * v.x + m.y.y * v.y + m.z.y * v.z,
-        m.x.z * v.x + m.y.z * v.y + m.z.z * v.z
-    );
+inline void Multiply(const Hmx::Matrix3 &a, const Hmx::Matrix3 &b, Hmx::Matrix3 &c) {
+    if (&b != &c) {
+        Multiply(a.x, b, c.x);
+        Multiply(a.y, b, c.y);
+        Multiply(a.z, b, c.z);
+    } else {
+        Vector3 x, y, z;
+        Multiply(a.x, b, x);
+        Multiply(a.y, b, y);
+        Multiply(a.z, b, z);
+        c.Set(x, y, z);
+    }
 }
 
 inline void Transpose(const Hmx::Matrix3 &in, Hmx::Matrix3 &out) {
@@ -112,11 +124,11 @@ inline void MultiplyTranspose(const Vector3 &v, const Transform &t, Vector3 &out
 
 inline void Multiply(const Vector3 &v, const Transform &t, Vector3 &out) {
     if (&t.v != &out) {
-        Multiply(t.m, v, out);
+        Multiply(v, t.m, out);
         Add(out, t.v, out);
     } else {
         Vector3 tmp;
-        Multiply(t.m, v, tmp);
+        Multiply(v, t.m, tmp);
         Add(tmp, t.v, out);
     }
 }
@@ -199,26 +211,45 @@ namespace Hmx {
 
     inline Hmx::Matrix4 operator*(const Transform &xfm, const Hmx::Matrix4 &mtx4) {
         Hmx::Matrix4 out;
-        out.m[0].x = Dot(xfm.m.x, mtx4.Col3(0));
-        out.m[0].y = Dot(xfm.m.x, mtx4.Col3(1));
-        out.m[0].z = Dot(xfm.m.x, mtx4.Col3(2));
-        out.m[0].w = Dot(xfm.m.x, mtx4.Col3(3));
-        out.m[1].x = Dot(xfm.m.y, mtx4.Col3(0));
-        out.m[1].y = Dot(xfm.m.y, mtx4.Col3(1));
-        out.m[1].z = Dot(xfm.m.y, mtx4.Col3(2));
-        out.m[1].w = Dot(xfm.m.y, mtx4.Col3(3));
-        out.m[2].x = Dot(xfm.m.z, mtx4.Col3(0));
-        out.m[2].y = Dot(xfm.m.z, mtx4.Col3(1));
-        out.m[2].z = Dot(xfm.m.z, mtx4.Col3(2));
-        out.m[2].w = Dot(xfm.m.z, mtx4.Col3(3));
-        out.m[3].x = Dot(xfm.v, mtx4.Col3(0)) + mtx4.m[3].x;
-        out.m[3].y = Dot(xfm.v, mtx4.Col3(1)) + mtx4.m[3].y;
-        out.m[3].z = Dot(xfm.v, mtx4.Col3(2)) + mtx4.m[3].z;
-        out.m[3].w = Dot(xfm.v, mtx4.Col3(3)) + mtx4.m[3].w;
+        out(0, 0) = Dot(xfm.m.x, mtx4.Col3(0));
+        out(0, 1) = Dot(xfm.m.x, mtx4.Col3(1));
+        out(0, 2) = Dot(xfm.m.x, mtx4.Col3(2));
+        out(0, 3) = Dot(xfm.m.x, mtx4.Col3(3));
+        out(1, 0) = Dot(xfm.m.y, mtx4.Col3(0));
+        out(1, 1) = Dot(xfm.m.y, mtx4.Col3(1));
+        out(1, 2) = Dot(xfm.m.y, mtx4.Col3(2));
+        out(1, 3) = Dot(xfm.m.y, mtx4.Col3(3));
+        out(2, 0) = Dot(xfm.m.z, mtx4.Col3(0));
+        out(2, 1) = Dot(xfm.m.z, mtx4.Col3(1));
+        out(2, 2) = Dot(xfm.m.z, mtx4.Col3(2));
+        out(2, 3) = Dot(xfm.m.z, mtx4.Col3(3));
+        out(3, 0) = Dot(xfm.v, mtx4.Col3(0)) + mtx4(3, 0);
+        out(3, 1) = Dot(xfm.v, mtx4.Col3(1)) + mtx4(3, 1);
+        out(3, 2) = Dot(xfm.v, mtx4.Col3(2)) + mtx4(3, 2);
+        out(3, 3) = Dot(xfm.v, mtx4.Col3(3)) + mtx4(3, 3);
         return out;
     }
 
-    Hmx::Matrix4 operator*(const Hmx::Matrix4 &, const Hmx::Matrix4 &);
+    Hmx::Matrix4 operator*(const Hmx::Matrix4 &m1, const Hmx::Matrix4 &m2) {
+        Hmx::Matrix4 out;
+        out(0, 0) = m1.Row4(0).Dot4(m2.Col4(0));
+        out(0, 1) = m1.Row4(0).Dot4(m2.Col4(1));
+        out(0, 2) = m1.Row4(0).Dot4(m2.Col4(2));
+        out(0, 3) = m1.Row4(0).Dot4(m2.Col4(3));
+        out(1, 0) = m1.Row4(1).Dot4(m2.Col4(0));
+        out(1, 1) = m1.Row4(1).Dot4(m2.Col4(1));
+        out(1, 2) = m1.Row4(1).Dot4(m2.Col4(2));
+        out(1, 3) = m1.Row4(1).Dot4(m2.Col4(3));
+        out(2, 0) = m1.Row4(2).Dot4(m2.Col4(0));
+        out(2, 1) = m1.Row4(2).Dot4(m2.Col4(1));
+        out(2, 2) = m1.Row4(2).Dot4(m2.Col4(2));
+        out(2, 3) = m1.Row4(2).Dot4(m2.Col4(3));
+        out(3, 0) = m1.Row4(3).Dot4(m2.Col4(0));
+        out(3, 1) = m1.Row4(3).Dot4(m2.Col4(1));
+        out(3, 2) = m1.Row4(3).Dot4(m2.Col4(2));
+        out(3, 3) = m1.Row4(3).Dot4(m2.Col4(3));
+        return out;
+    }
 
 }
 

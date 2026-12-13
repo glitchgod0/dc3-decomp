@@ -1,4 +1,5 @@
 #include "game/GamePanel.h"
+#include "GamePanel.h"
 #include "flow/PropertyEventProvider.h"
 #include "game/Game.h"
 #include "game/GameMode.h"
@@ -13,6 +14,7 @@
 #include "hamobj/HamPlayerData.h"
 #include "hamobj/HamWardrobe.h"
 #include "hamobj/MoveDir.h"
+#include "math/Utl.h"
 #include "meta/HAQManager.h"
 #include "meta/PreloadPanel.h"
 #include "meta_ham/HamProfile.h"
@@ -26,6 +28,7 @@
 #include "obj/DataFile.h"
 #include "obj/DataUtl.h"
 #include "obj/Dir.h"
+#include "obj/DirLoader.h"
 #include "obj/Msg.h"
 #include "obj/Object.h"
 #include "obj/PropSync.h"
@@ -33,6 +36,7 @@
 #include "obj/Utl.h"
 #include "os/Debug.h"
 #include "os/File.h"
+#include "os/Joypad.h"
 #include "os/System.h"
 #include "os/Timer.h"
 #include "rndobj/Anim.h"
@@ -45,16 +49,19 @@
 #include "ui/UI.h"
 #include "ui/UIPanel.h"
 #include "ui/UIScreen.h"
+#include "utl/FilePath.h"
 #include "utl/MBT.h"
 #include "utl/MakeString.h"
+#include "utl/SongPos.h"
 #include "utl/TimeConversion.h"
 #include "world/Dir.h"
+#include <cmath>
 
 GamePanel *TheGamePanel = nullptr;
 LoopVizCallback gLoopVizCallback;
 LatencyCallback gGamePanelCallback;
-static float sFloat1 = 0;
-static float sFloat2 = 0;
+static float sLastStreamMs = 0;
+static float sDeltaSeconds = 0;
 
 float LatencyCallback::UpdateOverlay(RndOverlay *o, float f2) {
     Hmx::Color color = mWhite ? Hmx::Color(1, 1, 1) : Hmx::Color(0, 0, 0);
@@ -114,32 +121,136 @@ float LoopVizCallback::UpdateOverlay(RndOverlay *o, float y) {
             nullptr,
             nullptr
         );
-        int i4c, i48;
-        TheMaster->GetAudio()->GetCurrLoopBeats(i4c, i48);
-        if (i4c != mLoopStart) {
-            mHighlightLoopStart = 3;
-            mLoopStart = i4c;
+        int loopStart, loopEnd;
+        TheMaster->GetAudio()->GetCurrLoopBeats(loopStart, loopEnd);
+        if (loopStart != mLoopStart) {
+            mHighlightLoopStart = 3.0f;
+            mLoopStart = loopStart;
         }
-        if (i48 != mLoopEnd) {
-            mHighlightLoopEnd = 3;
-            mLoopEnd = i48;
+        if (loopEnd != mLoopEnd) {
+            mHighlightLoopEnd = 3.0f;
+            mLoopEnd = loopEnd;
         }
         float beat = MsToBeat(TheMaster->StreamMs());
-        float f14 = (beat - (float)i4c) / (float)(i48 - i4c);
+        float f14 = (beat - (float)loopStart) / (float)(loopEnd - loopStart);
         StandardStream *stream =
             dynamic_cast<StandardStream *>(TheMaster->GetAudio()->GetSongStream());
         float beatAhead = MsToBeat(stream->GetBufferAheadTime());
-        float f10 = (beatAhead - beat) / (float)(i48 - i4c);
+        float f10 = (beatAhead - beat) / (float)(loopEnd - loopStart);
         static Symbol end("end");
         int eventBeat = TheMaster->EventBeat(end);
-        float f16 = (float)i4c / (float)eventBeat;
-        float f12 = (float)i48 / (float)eventBeat;
+        float f16 = (float)loopStart / (float)eventBeat;
+        float f12 = (float)loopEnd / (float)eventBeat;
         mSongMeter.Draw();
-        Hmx::Color color(0.8f, 0.8f, 0.8f);
-        mSongMeter.DrawBar(f16, f12 - f16, color);
-        mSongMeter.DrawBar(f16, (f12 - f16) * f14, color);
-        // more...
+        // Hmx::Color color(0.8f, 0.8f, 0.8f);
+        // mSongMeter.DrawBar(f16, f12 - f16, color);
+        // mSongMeter.DrawBar(f16, (f12 - f16) * f14, color);
+        //// more...
+        float span = f12 - f16;
+        mSongMeter.DrawBar(f16, span, Hmx::Color(0, 0, 0.8f));
+        mSongMeter.DrawBar(f16, span * f14, Hmx::Color(0, 0.8f, 0));
         if (stream->IsPastStreamJumpPointOfNoReturn()) {
+            float prodA = span * f14;
+            mSongMeter.DrawBar(
+                f16 + prodA, f12 - (f16 + prodA), Hmx::Color(1, 0, 0), 0.5f, 0.0f
+            );
+            mSongMeter.DrawBar(
+                f16,
+                (beatAhead - loopStart) / (loopEnd - loopStart) * span,
+                Hmx::Color(1, 0, 0),
+                0.5f,
+                0.0f
+            );
+        } else {
+            float prodB = span * f14;
+            mSongMeter.DrawBar(f16 + prodB, span * f10, Hmx::Color(1, 0, 0), 0.5f, 0.0f);
+        }
+        float prodC = span * f14;
+        mSongMeter.DrawLine(f16 + prodC, Hmx::Color(1, 1, 1), 1.0f, 0.0f);
+        mSongMeter.DrawText(
+            MakeString("%d", loopStart),
+            f16,
+            0.0f,
+            mHighlightLoopStart > 0 ? Hmx::Color(1, 1, 0) : Hmx::Color(1, 1, 1)
+        );
+        mSongMeter.DrawText(
+            MakeString("%d", loopEnd),
+            f16 + span,
+            0.0f,
+            mHighlightLoopStart > 0 ? Hmx::Color(1, 1, 0) : Hmx::Color(1, 1, 1)
+        );
+        mSongMeter.DrawText(
+            MakeString("%d", (int)beat), f16 + span * f14, 1.0f, Hmx::Color(1, 1, 1)
+        );
+        DrawHashMarks(
+            mSongMeter.GetHeight() + mSongMeter.GetY(),
+            mSongMeter.GetX(),
+            mSongMeter.GetWidth(),
+            eventBeat,
+            0,
+            false
+        );
+        mLoopMeter.Draw();
+        mLoopMeter.DrawBar(0.0f, f14, Hmx::Color(0, 0.8f, 0), 1.0f, 0.0f);
+        if (!stream->IsPastStreamJumpPointOfNoReturn()) {
+            mLoopMeter.DrawBar(f14, f10, Hmx::Color(1, 0, 0), 0.5f, 0.0f);
+        } else {
+            mLoopMeter.DrawBar(f14, 1.0f - f14, Hmx::Color(1, 0, 0), 0.5f, 0.0f);
+            mLoopMeter.DrawBar(
+                0.0f,
+                (beatAhead - loopStart) / (loopEnd - loopStart),
+                Hmx::Color(1, 0, 0),
+                0.5f,
+                0.0f
+            );
+        }
+        mLoopMeter.DrawLine(
+            f14 + SecondsToBeat(1.0f) / (loopEnd - loopStart),
+            Hmx::Color(1, 1, 1),
+            0.5f,
+            -0.5f
+        );
+        mLoopMeter.DrawLine(f14, Hmx::Color(1, 1, 1), 1.0f, 0.0f);
+        mLoopMeter.DrawText(
+            MakeString("%d%c", loopStart, mHighlightLoopStart > 0 ? '*' : ' '),
+            0.0f,
+            0.0f,
+            mHighlightLoopStart > 0 ? Hmx::Color(1, 1, 0) : Hmx::Color(1, 1, 1)
+        );
+        mLoopMeter.DrawText(
+            MakeString("%d%c", loopEnd, mHighlightLoopEnd > 0 ? '*' : ' '),
+            1.0f,
+            0.0f,
+            mHighlightLoopStart > 0 ? Hmx::Color(1, 1, 0) : Hmx::Color(1, 1, 1)
+        );
+        mLoopMeter.DrawText(MakeString("%d", (int)beat), f14, 1.0f, Hmx::Color(1, 1, 1));
+        DrawHashMarks(
+            mLoopMeter.GetHeight() + mLoopMeter.GetY(),
+            mLoopMeter.GetX(),
+            mLoopMeter.GetWidth(),
+            loopEnd - loopStart,
+            loopStart % 4,
+            true
+        );
+        if (mHighlightLoopStart > 0) {
+            TheRnd.DrawStringScreen(
+                MakeString("Loop start changed from %d to %d", mOldLoopStart, loopStart),
+                Vector2(0.15f, 0.25f),
+                Hmx::Color(1, 1, 1),
+                true
+            );
+        } else {
+            mOldLoopStart = loopStart;
+        }
+        if (mHighlightLoopEnd > 0) {
+            TheRnd.DrawStringScreen(
+                MakeString("Loop end changed from %d to %d", mOldLoopEnd, loopEnd),
+                Vector2(0.15f, 0.27f),
+                Hmx::Color(1, 1, 1),
+                true
+            );
+        } else {
+            mOldLoopEnd = loopEnd;
         }
     }
     return y;
@@ -158,7 +269,7 @@ GamePanel::GamePanel()
     mFitnessFilter[0].SetPlayerIndex(0);
     mFitnessFilter[1].SetPlayerIndex(1);
     mJitter.resize(32);
-    sFloat1 = sFloat2 = 0;
+    sLastStreamMs = sDeltaSeconds = 0;
     MILO_ASSERT(!TheGamePanel, 0x9E);
     TheGamePanel = this;
     SetType("none");
@@ -222,8 +333,8 @@ void GamePanel::Enter() {
     Reset();
     SetPaused(false);
     ThePresenceMgr.SetInGame(TheHamSongMgr.GetSongIDFromShortName(TheGameData->GetSong()));
-    sFloat1 = TheMaster->StreamMs();
-    sFloat2 = 0;
+    sLastStreamMs = TheMaster->StreamMs();
+    sDeltaSeconds = 0;
 }
 
 void GamePanel::Exit() {
@@ -274,7 +385,7 @@ void GamePanel::Poll() {
         }
         if (mState == kGameNeedStart
             && TheTaskMgr.Seconds(TaskMgr::kTaskTRVideo) > -0.025f
-            && !TheHamDirector->Unk33d()) {
+            && !TheHamDirector->GetGameStartHold()) {
             StartGame();
         }
         for (int i = 0; i < 2; i++) {
@@ -301,10 +412,10 @@ void GamePanel::Poll() {
         }
         if (TheMaster) {
             float ms = TheMaster->StreamMs();
-            sFloat2 = (ms - sFloat1) / 1000.0f;
-            sFloat1 = ms;
+            sDeltaSeconds = (ms - sLastStreamMs) / 1000.0f;
+            sLastStreamMs = ms;
         } else {
-            sFloat2 = 0;
+            sDeltaSeconds = 0;
         }
     }
 }
@@ -411,24 +522,30 @@ void GamePanel::SetGameOver(bool b1) {
 }
 
 void GamePanel::ReloadData() {
-    ObjectDir *hudPanel = DataVariable("hud_panel").Obj<ObjectDir>();
+    DataNode &hudVar = DataVariable("hud_panel");
+    ObjectDir *hudPanel = hudVar.Obj<ObjectDir>();
     DataMacroWarning(false);
     DataArray *fileData = DataReadFile(SystemConfig()->File(), true);
-    DataArray *objArr = fileData->FindArray("objects");
-    ReloadObjectType(this, objArr);
+    DataArray *objectsConfig = fileData->FindArray("objects");
+    ReloadObjectType(this, objectsConfig);
     Hmx::Object *newObj = Hmx::Object::New<Hmx::Object>();
+
     newObj->SetType("point_value_chase");
-    ReloadObjectType(newObj, objArr);
+    ReloadObjectType(newObj, objectsConfig);
     delete newObj;
-    FilePath proxy = hudPanel->ProxyFile();
-    hudPanel->SetProxyFile(proxy, false);
-    ReloadObjectType(hudPanel, objArr);
+
+    FilePath path = hudPanel->ProxyFile();
+    hudPanel->SetProxyFile(path, false);
+    ReloadObjectType(hudPanel, objectsConfig);
     fileData->Release();
+
     DataMacroWarning(true);
+
     static Message entermsg("enter");
     hudPanel->HandleType(entermsg);
-    EndGameMsg msg((EndGameResult)0);
-    Handle(msg, true);
+
+    EndGameMsg endGame(kRestart);
+    Handle(endGame, true);
 }
 
 void GamePanel::Reset() {
@@ -467,11 +584,11 @@ void GamePanel::SetSoundEventReceiver() {
     }
 }
 
-void GamePanel::SetPausedHelper(bool b1, bool b2) {
+void GamePanel::SetPausedHelper(bool paused, bool pauseSFX) {
     for (int i = 0; i < 2; i++) {
         FitnessFilter *filt = GetFitnessFilter(i);
         if (filt) {
-            filt->SetPaused(b1);
+            filt->SetPaused(paused);
         }
     }
     if (GetState() != kUp) {
@@ -481,39 +598,35 @@ void GamePanel::SetPausedHelper(bool b1, bool b2) {
     while (TheSynth->HasPendingVoices()) {
         TheSynth->Poll();
     }
-    if (!b1 && mCheatPaused) {
+    if (!paused && mCheatPaused) {
         return;
     }
-    if (b1 == mPaused) {
+    if (paused == mPaused) {
         return;
     }
-    mPaused = b1;
+    mPaused = paused;
     if (mPauseCountInTimer->Running()) {
-        if (!b1) {
+        if (!paused) {
             MILO_NOTIFY(
                 "Trying to unpause while the count in is active; should not be possible!"
             );
         }
         mPauseCountInTimer->Reset();
     } else {
-        if (mShouldCountIn && mState == kGamePlaying && !b1) {
-            if (TheGameMode->Property("pause_count_in")->Int() != 0) {
-                mPauseCountInTimer->Start();
-            } else {
-                mGame->SetGamePaused(
-                    b1, mState == kGameNeedIntro || mState == kGameNeedStart, b2
-                );
-                WorldDir *dir = TheHamDirector->GetVenueWorld();
-                for (ObjDirItr<TexMovie> it(dir, true); it != nullptr; ++it) {
-                    if (it->IsOpen()) {
-                        it->SetPaused(b1);
-                    }
+        if (mShouldCountIn && mState == kGamePlaying && !paused
+            && TheGameMode->Property("pause_count_in")->Int() != 0) {
+            mPauseCountInTimer->Start();
+        } else {
+            mGame->SetGamePaused(paused, mState >= kGamePlaying, pauseSFX);
+            WorldDir *dir = TheHamDirector->GetVenueWorld();
+            for (ObjDirItr<TexMovie> it(dir, true); it != nullptr; ++it) {
+                if (it->IsOpen()) {
+                    it->SetPaused(paused);
                 }
-                TheWaveToTurnOnLight->SetPaused(b1);
-                if (!b1) {
-                    while (!FileDiscSpinUp())
-                        ;
-                }
+            }
+            TheWaveToTurnOnLight->SetPaused(paused);
+            while (!paused) {
+                paused = FileDiscSpinUp();
             }
         }
     }
@@ -601,22 +714,20 @@ DataNode GamePanel::OnMsg(const EndGameMsg &msg) {
         mState = kGameOver;
         mResult = msg.Result();
         switch (mResult) {
-        case kWon: {
-            Export(Message("game_won"), true);
-            break;
-        }
         case kWonFinale: {
             Export(Message("game_won_finale"), true);
             break;
         }
+        case kWon: {
+            Export(Message("game_won"), true);
+        }
         case kQuit: {
-            Export(Message("game_over"), true);
             break;
         }
         default:
             MILO_NOTIFY("bad game over state");
-            break;
         }
+        Export(Message("game_over"), true);
     }
     return 1;
 }
@@ -666,36 +777,131 @@ void GamePanel::ClearDrawGlitch() {
 
 void GamePanel::UpdateNowBar() {
     MILO_ASSERT(mGame, 0x23d);
-    float seconds = TheTaskMgr.Seconds(TaskMgr::kTaskTRVideo);
+    float sec = TheTaskMgr.Seconds(TaskMgr::kTaskTRVideo);
     float songDuration = TheSongDB->GetSongDurationMs();
-    float durVal = songDuration * 0.001f - seconds;
-    char operation = '-';
-    if (durVal < 0.0f) {
-        durVal = -durVal;
-        operation = '+';
+    char sec_left_prefix = '-';
+    float secLeft = (songDuration / 1000.0f) - sec;
+    float percentIntoSong;
+    if (secLeft < 0.0f) {
+        secLeft = -secLeft;
+        sec_left_prefix = '+';
     }
-    int totalTick = TheTaskMgr.GetSongPos().mTotalTick;
-    float val;
+    int totalTick = TheTaskMgr.GetSongPos().GetTotalTick();
+
     if (0.0f < songDuration) {
-        val = 100.0f;
-        float secondsval = seconds * 100.0f;
-        float eq = secondsval / songDuration * 0.001f;
-        if (eq <= 100.0f) {
-            val = eq;
+        percentIntoSong = 100.0f;
+        float percent = (sec * 100.0f) / (songDuration * 0.001f);
+        if (percent <= 100.0f) {
+            percentIntoSong = percent;
         }
     }
+    const SongPos &songPos = TheTaskMgr.GetSongPos();
     *mNowBar << MakeString(
         "MBT %d:%d:%03d [%s %c%s %4.1f%%] (%.2fsec %dtk)\n",
-        TheTaskMgr.GetSongPos().mMeasure + 1,
-        TheTaskMgr.GetSongPos().mBeat + 1,
-        TheTaskMgr.GetSongPos().mTick,
-        FormatTimeMSH(seconds * 1000.0f),
-        operation,
-        FormatTimeMSH(durVal * 1000.0f),
-        val,
-        seconds,
+        songPos.GetMeasure() + 1,
+        songPos.GetBeat() + 1,
+        songPos.GetTick(),
+        FormatTimeMSH(sec * 1000.0f),
+        sec_left_prefix,
+        FormatTimeMSH(secLeft * 1000.0f),
+        percentIntoSong,
+        sec,
         totalTick
     );
+}
+
+void GamePanel::UpdateLatency() {
+    static Hmx::Object *beep;
+    static float frames[2] = { 0, 0 };
+    static int frame = 0;
+    static int count = 0;
+    static bool wasPressed = false;
+    static DataNode &latency_test = DataVariable("latency_test");
+    static DataNode &pad_button = DataVariable("pad_button");
+
+    if (latency_test.Int() == 0) {
+        mLatency->SetShowing(false);
+    } else {
+        bool isWhite = false;
+        bool justPressed = false;
+        int player = latency_test.Int() - 2;
+        if (player == -1) {
+            float floorBeat = floor(TheTaskMgr.Beat() * 2.0f);
+            float floorDeltaBeat =
+                floor((TheTaskMgr.Beat() - TheTaskMgr.DeltaBeat()) * 2.0f);
+            if (floorBeat != floorDeltaBeat) {
+                count = 3;
+            }
+            if (0 < count) {
+                count--;
+                isWhite = true;
+            }
+        } else {
+            JoypadData *data = JoypadGetPadData(player);
+            if (data) {
+                isWhite = ((1 << pad_button.Int()) & data->mButtons) != 0;
+                justPressed = isWhite && !wasPressed;
+                wasPressed = isWhite;
+            }
+        }
+        gGamePanelCallback.mWhite = isWhite;
+        if (justPressed) {
+            if (!beep) {
+                ObjectDir *load =
+                    DirLoader::LoadObjects("test/latency.milo", nullptr, nullptr);
+                beep = load->Find<Hmx::Object>("beep.cue");
+            }
+            static Message playMsg("play");
+            beep->Handle(playMsg);
+        }
+        int idx = frame;
+        frame = 1 - frame;
+        frames[idx] = TheRnd.DrawMs();
+        mLatency->SetShowing(true);
+        mLatency->Clear();
+        *mLatency << MakeString(
+            "Joy %d Beat %.3f\nms %.2f last %.2f",
+            player,
+            TheTaskMgr.Beat(),
+            frames[0],
+            frames[1]
+        );
+        mLatency->SetCallback(&gGamePanelCallback);
+    }
+}
+
+float GamePanel::DeJitter(float ms) {
+    float f = 1.0e+30f;
+    static DataNode &no_jitter = DataVariable("no_jitter");
+    if (no_jitter.Int() == 0 && 8 < mJitterWindow) {
+        int endPos = (mJitterIndex - 1) & 0x1f;
+        int x = (endPos - mJitterWindow) & 0x1f;
+        float averageJitter = (mJitter[endPos] - mJitter[x]) / (float)mJitterWindow;
+        if (mLastAverage == 0) {
+            mLastAverage = averageJitter;
+        }
+
+        // yeah idk whats happening after here yall
+        mLastAverage = (averageJitter - mLastAverage) * 0.1f + mLastAverage;
+
+        f = mLastMs + mLastAverage;
+        f = Clamp(ms - 16.0f, ms + 16.0f, f);
+        if (f < mLastMs) {
+            f = mLastMs;
+        }
+    }
+
+    mJitter[mJitterIndex] = ms;
+    if (f != 1.0e+30f) {
+        ms = f;
+    }
+
+    mJitterIndex = (mJitterIndex + 1) & 0x1f;
+    if (mJitterWindow < 30) {
+        mJitterWindow++;
+    }
+    mLastMs = ms;
+    return ms;
 }
 
 #pragma endregion

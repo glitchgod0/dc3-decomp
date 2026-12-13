@@ -5,6 +5,7 @@
 #include "gesture/BaseSkeleton.h"
 #include "gesture/SkeletonHistory.h"
 #include "gesture/JointUtl.h"
+#include "hamobj/Ham.h"
 #include "math/DoubleExponentialSmoother.h"
 #include "math/Mtx.h"
 #include "math/Vec.h"
@@ -22,6 +23,43 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+
+namespace {
+    struct JointMapping {
+        SkeletonJoint mOurJoint; // 0x0
+        NUI_SKELETON_POSITION_INDEX mNuiJoint; // 0x4
+    };
+
+    static JointMapping gJointMap[kNumJoints] = {
+        { kJointHipCenter,      NUI_SKELETON_POSITION_HIP_CENTER      },
+        { kJointSpine,          NUI_SKELETON_POSITION_SPINE           },
+        { kJointShoulderCenter, NUI_SKELETON_POSITION_SHOULDER_CENTER },
+        { kJointHead,           NUI_SKELETON_POSITION_HEAD            },
+        { kJointShoulderLeft,   NUI_SKELETON_POSITION_SHOULDER_LEFT   },
+        { kJointElbowLeft,      NUI_SKELETON_POSITION_ELBOW_LEFT      },
+        { kJointWristLeft,      NUI_SKELETON_POSITION_WRIST_LEFT      },
+        { kJointHandLeft,       NUI_SKELETON_POSITION_HAND_LEFT       },
+        { kJointShoulderRight,  NUI_SKELETON_POSITION_SHOULDER_RIGHT  },
+        { kJointElbowRight,     NUI_SKELETON_POSITION_ELBOW_RIGHT     },
+        { kJointWristRight,     NUI_SKELETON_POSITION_WRIST_RIGHT     },
+        { kJointHandRight,      NUI_SKELETON_POSITION_HAND_RIGHT      },
+        { kJointHipLeft,        NUI_SKELETON_POSITION_HIP_LEFT        },
+        { kJointKneeLeft,       NUI_SKELETON_POSITION_KNEE_LEFT       },
+        { kJointAnkleLeft,      NUI_SKELETON_POSITION_ANKLE_LEFT      },
+        { kJointHipRight,       NUI_SKELETON_POSITION_HIP_RIGHT       },
+        { kJointKneeRight,      NUI_SKELETON_POSITION_KNEE_RIGHT      },
+        { kJointAnkleRight,     NUI_SKELETON_POSITION_ANKLE_RIGHT     },
+        { kJointFootLeft,       NUI_SKELETON_POSITION_FOOT_LEFT       },
+        { kJointFootRight,      NUI_SKELETON_POSITION_FOOT_RIGHT      },
+    };
+}
+
+static SkeletonTracking gTrackingMap[3] = { kSkeletonNotTracked,
+                                            kSkeletonPositionOnly,
+                                            kSkeletonTracked };
+static JointConfidence gConfidenceMap[3] = { kConfidenceNotTracked,
+                                             kConfidenceInferred,
+                                             kConfidenceTracked };
 
 Vector3DESmoother SkeletonFrame::sUpVectorSmoother;
 
@@ -46,6 +84,15 @@ void SkeletonFrame::Init() {
 void SkeletonFrame::Create(const NUI_SKELETON_FRAME &nui_frame, int elapsed_ms) {
     mFrameNumber = nui_frame.dwFrameNumber;
     mElapsedMs = elapsed_ms;
+    sUpVectorSmoother.Smooth(
+        Vector3(
+            nui_frame.vNormalToGravity.x,
+            nui_frame.vNormalToGravity.y,
+            nui_frame.vNormalToGravity.z
+        ),
+        mElapsedMs / 1000.0f,
+        false
+    );
     mUpVector = sUpVectorSmoother.Value();
     mFloorPlane.Set(
         nui_frame.vFloorClipPlane.x,
@@ -53,13 +100,68 @@ void SkeletonFrame::Create(const NUI_SKELETON_FRAME &nui_frame, int elapsed_ms) 
         nui_frame.vFloorClipPlane.z,
         nui_frame.vFloorClipPlane.w
     );
-    XMVECTOR vec;
-    vec.x = mUpVector.x;
-    vec.y = mUpVector.y;
-    vec.z = mUpVector.z;
-    vec.w = 0;
-    XMMATRIX mtx = NuiTransformMatrixLevel(vec);
-    // something with the mtx idk vmx is hard
+    XMMATRIX matLevel =
+        NuiTransformMatrixLevel(XMVectorSet(mUpVector.x, mUpVector.y, mUpVector.z, 0));
+
+    XMVECTOR corrected[NUM_SKELETONS][kNumJoints];
+    for (unsigned int i = 0; i < NUM_SKELETONS; i++) {
+        if (nui_frame.SkeletonData[i].eTrackingState == NUI_SKELETON_TRACKED) {
+            for (int j = 0; j < kNumJoints; j++) {
+                corrected[i][j] = XMVector3Transform(
+                    nui_frame.SkeletonData[i].SkeletonPositions[j], matLevel
+                );
+            }
+        }
+    }
+
+    for (int i = 0; i < NUM_SKELETONS; i++) {
+        SkeletonData &skeletonData = mSkeletonDatas[i];
+        const NUI_SKELETON_DATA &nuiSkeletonData = nui_frame.SkeletonData[i];
+        skeletonData.mTracking = gTrackingMap[nuiSkeletonData.eTrackingState];
+        if (skeletonData.mTracking == kSkeletonTracked) {
+            skeletonData.mQualityFlags = nuiSkeletonData.dwQualityFlags;
+            for (int j = 0; j < kNumJoints; j++) {
+                SkeletonJoint ours = gJointMap[j].mOurJoint;
+                NUI_SKELETON_POSITION_INDEX nui = gJointMap[j].mNuiJoint;
+
+                skeletonData.mRawJointPositions[ours].Set(
+                    nuiSkeletonData.SkeletonPositions[nui].x,
+                    nuiSkeletonData.SkeletonPositions[nui].y,
+                    nuiSkeletonData.SkeletonPositions[nui].z
+                );
+
+                // skeletonData.mRawJointPositions[ours].x =
+                //     nuiSkeletonData.SkeletonPositions[nui].x;
+                // skeletonData.mRawJointPositions[ours].y =
+                //     nuiSkeletonData.SkeletonPositions[nui].y;
+                // skeletonData.mRawJointPositions[ours].z =
+                //     nuiSkeletonData.SkeletonPositions[nui].z;
+
+                // skeletonData.mJointPositions[ours].Set(
+                //     corrected[i][nui].x,
+                //     corrected[i][nui].y,
+                //     corrected[i][nui].z
+                // );
+                skeletonData.mJointPositions[ours].x = corrected[i][nui].x;
+                skeletonData.mJointPositions[ours].y = corrected[i][nui].y;
+                skeletonData.mJointPositions[ours].z = corrected[i][nui].z;
+                skeletonData.mJointConfidences[ours] =
+                    gConfidenceMap[nuiSkeletonData.eSkeletonPositionTrackingState[nui]];
+            }
+        }
+        skeletonData.mTrackingID = nuiSkeletonData.dwTrackingID;
+        skeletonData.mEnrollmentIndex = nuiSkeletonData.dwEnrollmentIndex;
+        XMVECTOR corrected_position =
+            XMVector3Transform(nuiSkeletonData.Position, matLevel);
+
+        skeletonData.mCenter.Set(
+            corrected_position.x, corrected_position.y, corrected_position.z
+        );
+
+        // skeletonData.mCenter.x = corrected_position.x;
+        // skeletonData.mCenter.y = corrected_position.y;
+        // skeletonData.mCenter.z = corrected_position.z;
+    }
 }
 
 #pragma endregion
@@ -322,7 +424,7 @@ int Skeleton::IdentityCallback(void *pvContext, NUI_IDENTITY_MESSAGE *pMessage) 
 }
 
 void Skeleton::Poll(int skel_idx, SkeletonFrame const &skeletonFrame) {
-    MILO_ASSERT_RANGE(skel_idx, 0, 6, 0x1f8);
+    MILO_ASSERT_RANGE(skel_idx, 0, NUM_SKELETONS, 0x1f8);
     if (mSkeletonIndex != skel_idx && TheGestureMgr) {
         IdentityInfo *identityInfo = TheGestureMgr->GetIdentityInfo(skel_idx);
         MILO_ASSERT(identityInfo, 0x1fc);
@@ -336,59 +438,62 @@ void Skeleton::Poll(int skel_idx, SkeletonFrame const &skeletonFrame) {
     mTrackingID = data.mTrackingID;
     mCenter = data.mCenter;
     mTracking = data.mTracking;
-    if (mTracking != kSkeletonNotTracked) {
-        if (mTracking == kSkeletonTracked) {
-            mQualityFlags = data.mQualityFlags;
-            if (TheGestureMgr) {
-                IdentityInfo *identityInfo = TheGestureMgr->GetIdentityInfo(skel_idx);
-                MILO_ASSERT(identityInfo, 0x211);
-                if (identityInfo->mEnrollmentIndex != data.mEnrollmentIndex) {
-                    identityInfo->mEnrollmentIndex = data.mEnrollmentIndex;
-                    identityInfo->mEnrollmentUpdated = true;
-                }
+    switch (mTracking) {
+    case kSkeletonNotTracked:
+        Init();
+        break;
+    case kSkeletonTracked: {
+        mQualityFlags = data.mQualityFlags;
+        if (TheGestureMgr) {
+            IdentityInfo *identityInfo = TheGestureMgr->GetIdentityInfo(skel_idx);
+            MILO_ASSERT(identityInfo, 0x211);
+            if (identityInfo->mEnrollmentIndex != data.mEnrollmentIndex) {
+                identityInfo->mEnrollmentIndex = data.mEnrollmentIndex;
+                identityInfo->mEnrollmentUpdated = true;
             }
-
-            for (int i = 1; i < 6; i++) {
-                BaseSkeleton::MakeCameraToPlayerXfm(
-                    (SkeletonCoordSys)i,
-                    mCameraToPlayer[i - 1],
-                    data.mJointPositions,
-                    skeletonFrame.mUpVector
-                );
-            }
-
-            // somethin wrong in here but im fixing this later
-            for (int i = 0; i < kNumJoints; i++) {
-                TrackedJoint &joint = mTrackedJoints[i];
-                for (int j = 0; j < kNumCoordSys; j++) {
-                    if (j == 0) {
-                        joint.mPos[0] = data.mJointPositions[i];
-                    } else {
-                        MultiplyTranspose(
-                            data.mJointPositions[i], mCameraToPlayer[j - 1], joint.mPos[j]
-                        );
-                    }
-                }
-                joint.mConfidence = data.mJointConfidences[i];
-                joint.mRawCameraPos = data.mJointPositions[i];
-            }
-
-            for (int i = 0; i < kNumBones; i++) {
-                mCameraBoneLengths[i] =
-                    BaseSkeleton::BoneLength((SkeletonBone)i, kCoordCamera);
-            }
-
-            mCachedCameraDisplacements.clear();
-
-            Plane vec4 = skeletonFrame.mFloorPlane;
-            mPelvisHeight = (mTrackedJoints[kJointHipRight].mPos[kCoordCamera].y
-                             + mTrackedJoints[kJointHipLeft].mPos[kCoordCamera].y)
-                    * 0.5f
-                + vec4.d;
         }
 
-    } else {
-        Init();
+        for (int i = 1; i < kNumCoordSys; i++) {
+            BaseSkeleton::MakeCameraToPlayerXfm(
+                (SkeletonCoordSys)i,
+                mCameraToPlayer[i - 1],
+                data.mJointPositions,
+                skeletonFrame.mUpVector
+            );
+        }
+
+        for (int i = 0; i < kNumJoints; i++) {
+            TrackedJoint &joint = mTrackedJoints[i];
+            for (int j = 0; j < kNumCoordSys; j++) {
+                Vector3 &pos = joint.mPos[j];
+                if (j == 0) {
+                    pos = data.mJointPositions[i];
+                } else {
+                    MultiplyTranspose(
+                        data.mJointPositions[i], mCameraToPlayer[j - 1], pos
+                    );
+                }
+            }
+            joint.mConfidence = data.mJointConfidences[i];
+            joint.mRawCameraPos = data.mRawJointPositions[i];
+        }
+
+        for (int i = 0; i < kNumBones; i++) {
+            mCameraBoneLengths[i] =
+                BaseSkeleton::BoneLength((SkeletonBone)i, kCoordCamera);
+        }
+
+        mCachedCameraDisplacements.clear();
+
+        Plane vec4 = skeletonFrame.mFloorPlane;
+        mPelvisHeight = (mTrackedJoints[kJointHipRight].mPos[kCoordCamera].y
+                         + mTrackedJoints[kJointHipLeft].mPos[kCoordCamera].y)
+                * 0.5f
+            + vec4.d;
+        break;
+    }
+    default:
+        break;
     }
 }
 

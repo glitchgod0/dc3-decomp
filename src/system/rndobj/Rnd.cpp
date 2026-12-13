@@ -14,6 +14,7 @@
 #include "os/Timer.h"
 #include "rnddx9/Tex.h"
 #include "rndobj/AmbientOcclusion.h"
+#include "rndobj/Anim.h"
 #include "rndobj/AnimFilter.h"
 #include "rndobj/BaseMaterial.h"
 #include "rndobj/Cam.h"
@@ -134,7 +135,7 @@ Rnd::Rnd()
       mHeapOverlay(0), mWatchOverlay(0), mStatsOverlay(0), mDefaultMat(0), mOverlayMat(0),
       mOverdrawMat(0), mDefaultCam(0), mWorldCam(0), mDefaultEnv(0), mDefaultLit(0),
       mCubeTex_Black(nullptr), mCubeTex_White(nullptr), mRateTotal(0), mRateCount(5),
-      mFrameID(0), mRateGate("    "), mFont(nullptr), mSync(1), mGsTiming(0),
+      mFrameID(0), mRateGate("    "), mFont(nullptr), mSync(1), mGSTiming(0),
       mSafeArea(0), mDrawing(0), mWorldEnded(1), mAspect(kWidescreen),
       mDrawMode(kDrawNormal), mShowShaderCost(0), mShowOverdraw(0), mShrinkToSafeArea(1),
       mInGame(0), mVerboseTimers(0), mDisablePostProc(0), mShowBones(0),
@@ -344,9 +345,9 @@ void Rnd::PreInit() {
     RndShockwave::Register();
     DOFProc::Init();
     TexProc::Init();
-    // this is likely some other rndobj without a NewObject overload
+    // this is some other rndobj without a Register overload
     // likeliest candidate would be RndAnimatable, but I can't confirm for sure
-    REGISTER_OBJ_FACTORY(Hmx::Object)
+    RndAnimatable::Register();
     InitShaderOptions();
     mRateOverlay = RndOverlay::Find("rate");
     mHeapOverlay = RndOverlay::Find("heap");
@@ -363,7 +364,7 @@ void Rnd::PreInit() {
     mConsole = new RndConsole();
     mWorldEnded = true;
     mDrawing = false;
-    mGsTiming = mTimersOverlay->Showing();
+    mGSTiming = mTimersOverlay->Showing();
     CreateDefaults();
     InitParticleSystem();
     DataRegisterFunc("keep_going", FailKeepGoing);
@@ -890,12 +891,12 @@ DataNode Rnd::OnToggleWatch(const DataArray *) {
 }
 
 DataNode Rnd::OnToggleShowMetaMatErrors(const DataArray *) {
-    TheShaderMgr.ToggleShowMetaMatErrors();
+    TheShaderMgr.SetShowMetaMatErrors(!TheShaderMgr.GetShowMetaMatErrors());
     return 0;
 }
 
 DataNode Rnd::OnToggleShowShaderErrors(const DataArray *) {
-    TheShaderMgr.ToggleShowShaderErrors();
+    TheShaderMgr.SetShowShaderErrors(!TheShaderMgr.GetShowShaderErrors());
     return 0;
 }
 

@@ -314,7 +314,7 @@ void HamCharacter::Enter() {
         BoneServo()->Regulate(nullptr);
     }
     if (Regulator()) {
-        Regulator()->SetWaypoint(nullptr);
+        Regulator()->Clear();
     }
     mUsedRestStep = nullptr;
     TheSynth->AddPlayHandler(this);
@@ -348,7 +348,7 @@ void HamCharacter::RemovingObject(Hmx::Object *obj) {
 }
 
 void HamCharacter::Init() {
-    REGISTER_OBJ_FACTORY(HamCharacter);
+    HamCharacter::Register();
     TheDebug.AddExitCallback(HamCharacter::Terminate);
     const char *path = "";
     DataArray *cfg = SystemConfig("objects", "HamCharacter");
@@ -603,8 +603,14 @@ int HamCharacter::SongAnimation() {
     if (InClipTest()) {
         if (c && c->Dir()->Dir() != this) {
             return c->Property("clip_skeleton_index", false)->Int();
+        } else {
+            return -1;
         }
-    } else if (!mUseCameraSkeleton && !c) {
+    } else if (mUseCameraSkeleton) {
+        return -1;
+    } else if (c) {
+        return -1;
+    } else {
         if (SongDriver()) {
             c = SongDriver()->FirstClip();
             if (c) {
@@ -614,7 +620,6 @@ int HamCharacter::SongAnimation() {
         }
         return 0;
     }
-    return -1;
 }
 
 bool HamCharacter::GetPropShowing(int prop) {
@@ -751,7 +756,7 @@ ObjectDir *HamCharacter::GetNeutralSkeleton() {
             if (firstPlayingClip) {
                 mSkeletonBones->Zero();
                 mDriver->SetClipWeightMap();
-                auto weights = mDriver->ClipWeights();
+                auto weights = mDriver->ClipMap();
                 FOREACH (it, weights) {
                     CharClip *first = it->first;
                     float second = it->second;
@@ -851,7 +856,7 @@ DataNode HamCharacter::OnCamTeleport(DataArray *a) {
     Transform &localXfm = mWaypoint->DirtyLocalXfm();
     localXfm = LocalXfm();
     if (Regulator()) {
-        Regulator()->SetWaypoint(nullptr);
+        Regulator()->Clear();
     }
     return 0;
 }

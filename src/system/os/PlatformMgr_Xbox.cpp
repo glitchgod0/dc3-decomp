@@ -274,7 +274,7 @@ namespace {
         ThePlatformMgr.Handle(msg, true);
     }
 
-    void XbcCallback(long hr, XBC_EVENT_PARAMS *pParams, void *pv) {
+    void XbcCallback(HRESULT hr, XBC_EVENT_PARAMS *pParams, void *pv) {
         if (hr != 0) {
             MILO_NOTIFY("SmartGlass: Error in cb: 0x%08x", hr);
         } else if (pParams->nUserIndex >= 4) {
@@ -364,7 +364,7 @@ void SingleItemEnumJob::Start() {
         MILO_NOTIFY("Error creating enumerator after purchase: %d", res);
         mState = kFailure;
     } else {
-        mOfferEnum = (XMARKETPLACE_CONTENTOFFER_INFO *)new char[size];
+        mOfferEnum = (XMARKETPLACE_CONTENTOFFER_INFO *)new BYTE[size];
         memset(mOfferEnum, 0, size);
         memset(&mOverlapped, 0, sizeof(XOVERLAPPED));
         DWORD enumRes = XEnumerate(mHandle, mOfferEnum, size, nullptr, &mOverlapped);
@@ -484,7 +484,7 @@ void MultipleItemsEnumJob::Start() {
         MILO_NOTIFY("Error creating enumerator after purchase: %d", res);
         mState = kFailure;
     } else {
-        mOfferEnum = (XMARKETPLACE_CONTENTOFFER_INFO *)new char[size];
+        mOfferEnum = (XMARKETPLACE_CONTENTOFFER_INFO *)new BYTE[size];
         memset(mOfferEnum, 0, size);
         memset(&mOverlapped, 0, sizeof(XOVERLAPPED));
         DWORD enumRes = XEnumerate(mHandle, mOfferEnum, size, nullptr, &mOverlapped);
@@ -662,19 +662,24 @@ void PlatformMgr::Init() {
 bool PlatformMgr::IsEthernetCableConnected() { return XNetGetEthernetLinkStatus() != 0; }
 
 void PlatformMgr::UpdateSigninState() {
-    XUID oldCache[4] = { mXuidCache[0], mXuidCache[1], mXuidCache[2], mXuidCache[3] };
+    XUID oldCache[4];
+    memcpy(oldCache, mXuidCache, sizeof(mXuidCache));
     mSigninSameGuest = 0;
     mSigninChangeMask = 0;
     mSigninMask = 0;
     for (int i = 0; i < 4; i++) {
-        if (XUserGetSigninState(i) == eXUserSigninState_NotSignedIn) {
-            mXuidCache[i] = 0;
-        } else {
+        if (XUserGetSigninState(i) != eXUserSigninState_NotSignedIn) {
             XUSER_SIGNIN_INFO info;
             memset(&info, 0, sizeof(XUSER_SIGNIN_INFO));
             mSigninMask |= 1 << i;
-            XUserGetSigninInfo(i, 2, &info);
-            XUserGetXUID(i, &info.xuid);
+            DWORD result = XUserGetSigninInfo(i, 2, &info);
+            info.xuid = (result == 0) ? info.xuid : 0;
+            if (info.xuid == 0) {
+                result = XUserGetXUID(i, &info.xuid);
+                info.xuid = (result == 0) ? info.xuid : 0;
+            }
+            mXuidCache[i] = info.xuid;
+        } else {
             mXuidCache[i] = 0;
         }
         if (oldCache[i] != mXuidCache[i]) {
@@ -1275,7 +1280,7 @@ void PlatformMgr::Poll() {
         bool failed = false;
         if (res == ERROR_SUCCESS) {
             MILO_ASSERT(!mFriendsBuffer, 0x503);
-            mFriendsBuffer = new char[bufferSize];
+            mFriendsBuffer = new BYTE[bufferSize];
             XOVERLAPPED *pFriendsAsync = new XOVERLAPPED;
             mFriendsAsync = pFriendsAsync;
             memset(pFriendsAsync, 0, sizeof(XOVERLAPPED));

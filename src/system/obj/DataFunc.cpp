@@ -1284,7 +1284,9 @@ DEF_DATA_FUNC(DataReplaceObject) {
     bool copyDeep = array->Size() > 3 ? array->Int(3) : true;
     bool deleteFrom = array->Size() > 4 ? array->Int(4) : true;
     bool setProxyFile = array->Size() > 5 ? array->Int(5) : true;
-    ReplaceObject(array->GetObj(1), array->GetObj(2), copyDeep, deleteFrom, setProxyFile);
+    Hmx::Object *to = array->GetObj(2);
+    DataNode &from = array->Node(1);
+    ReplaceObject(from.GetObj(array), to, copyDeep, deleteFrom, setProxyFile);
     return 0;
 }
 
@@ -1483,9 +1485,9 @@ DEF_DATA_FUNC(DataExists) {
 }
 
 DataMergeFilter::DataMergeFilter(const DataNode &n, Subdirs s)
-    : MergeFilter((Action)0, s), mType(n.Type()) {
+    : MergeFilter(kMerge, s), mType(n.Type()) {
     if (mType == kDataInt)
-        mInt = n.Int();
+        mAction = (Action)n.Int();
     else if (mType == kDataFunc)
         mFunc = n.Func();
     else if (mType == kDataObject)
@@ -1507,7 +1509,7 @@ DataMergeFilter::DataMergeFilter(const DataNode &n, Subdirs s)
 MergeFilter::Action
 DataMergeFilter::Filter(Hmx::Object *from, Hmx::Object *to, class ObjectDir *toDir) {
     if (mType == kDataInt) {
-        return (MergeFilter::Action)mInt;
+        return mAction;
     } else {
         static DataArrayPtr d(new DataArray(3));
         d->Node(1) = from;

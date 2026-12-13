@@ -41,6 +41,7 @@
 #include "obj/Object.h"
 #include "obj/Task.h"
 #include "os/Debug.h"
+#include "stl/_vector.h"
 #include "synth/Faders.h"
 #include "synth/Sequence.h"
 #include "synth/Synth.h"
@@ -54,6 +55,7 @@
 #include "utl/TempoMap.h"
 #include "utl/TimeConversion.h"
 #include "world/Dir.h"
+#include <cstdlib>
 
 Game *TheGame;
 static bool sMoveOverlayToggle;
@@ -236,19 +238,19 @@ void Game::CheckPauseRequest() {
 void Game::LoadNewSongAudio(Symbol s) {
     if (mOldSongAudioName != s) {
         mOldSongAudioName = s;
-        HamSongDataValidate hsvd = (HamSongDataValidate)0;
+        HamSongDataValidate validateMode = kHamSongData_NoValidation;
         static Symbol dcimindcontrol("dcimindcontrol");
         if (s != dcimindcontrol) {
             MILO_LOG("new_songaudio_name = '%s'\n", s.Str());
             int songID = TheHamSongMgr.GetSongIDFromShortName(s);
             const HamSongMetadata *pMetadata = TheHamSongMgr.Data(songID);
             if (pMetadata->IsOnDisc()) {
-                hsvd = (HamSongDataValidate)2;
+                validateMode = kHamSongData_Validate;
             }
         }
         RELEASE(mSongInfo);
-        mSongInfo = new SongInfoCopy(TheHamSongMgr.SongMgr::SongAudioData(s));
-        mMaster->Load(mSongInfo, false, 0, false, hsvd, nullptr);
+        mSongInfo = new SongInfoCopy(TheHamSongMgr.SongMgr::SongAudioData(Symbol(s)));
+        mMaster->Load(mSongInfo, false, 0, false, validateMode, nullptr);
         Fader *fader = TheSynth->Find<Fader>("per_song_sfx_level.fade", false);
         if (fader) {
             fader->SetVolume(0);
@@ -442,9 +444,8 @@ void Game::PostWaitJump() {
     if (mRealtime) {
         mGameInput->SetPostWaitJumpOffset(mJumpWaitMs);
     }
-    if (TheSongSequence.CurrentIndex() > 0
-        && !TheSongSequence.GetHaveReenteredCharacters()) {
-        TheSongSequence.SetHaveReenteredCharacters(true);
+    if (TheSongSequence.m_Current > 0 && !TheSongSequence.m_HaveReenteredCharacters) {
+        TheSongSequence.m_HaveReenteredCharacters = true;
         TheHamDirector->VenueEnter(TheHamDirector->GetVenueWorld());
     }
     if (!mHasIntro) {
@@ -469,7 +470,7 @@ bool Game::IsSongDefaultPlayerPlaying() {
 }
 
 void Game::LoadSong() {
-    if (!TheSongSequence.Done() && TheSongSequence.CurrentIndex() < 0) {
+    if (!TheSongSequence.Done() && TheSongSequence.m_Current < 0) {
         TheSongSequence.DoNext(true, false);
         return;
     }
@@ -484,8 +485,9 @@ void Game::LoadSong() {
     }
     const HamSongMetadata *data =
         TheHamSongMgr.Data(TheHamSongMgr.GetSongIDFromShortName(song));
+    bool onDisc = data->IsOnDisc();
     HamSongDataValidate v = (HamSongDataValidate)0;
-    if (data->IsOnDisc()) {
+    if (onDisc) {
         v = (HamSongDataValidate)2;
     }
     Fader *fader = TheSynth->Find<Fader>("per_song_sfx_level.fade", false);
@@ -497,7 +499,7 @@ void Game::LoadSong() {
         TheMoveMgr->SetPreferredSong(song);
     }
     RELEASE(mSongInfo);
-    mSongInfo = new SongInfoCopy(TheHamSongMgr.SongMgr::SongAudioData(song));
+    mSongInfo = new SongInfoCopy(TheHamSongMgr.SongMgr::SongAudioData(Symbol(song)));
     mMaster->Load(mSongInfo, false, 0, false, v, 0);
 }
 
@@ -523,18 +525,18 @@ void Game::SetPaused(bool b1, bool b2) {
     }
 }
 
-void Game::SetGamePaused(bool b1, bool b2, bool b3) {
-    if (mSetPausedCalled && b1) {
-        mGamePauseRequest.mPlaying = b2;
-        mGamePauseRequest.mPauseSfx = b3;
+void Game::SetGamePaused(bool paused, bool playing, bool pauseSFX) {
+    if (mSetPausedCalled && paused) {
+        mGamePauseRequest.mPlaying = playing;
+        mGamePauseRequest.mPauseSfx = pauseSFX;
         mGamePauseRequest.mRequest = true;
     } else {
-        if (!b1 || b3) {
-            TheSynth->PauseAllSfx(b1);
+        if (!paused || pauseSFX) {
+            TheSynth->PauseAllSfx(paused);
         }
-        SetPaused(b1, b2);
+        SetPaused(paused, playing);
         mSetPausedCalled = true;
-        if (b1) {
+        if (paused) {
             TheTaskMgr.SetSecondsAndBeat(
                 TheTaskMgr.Seconds(TaskMgr::kTaskTRVideo), TheTaskMgr.Beat(), false
             );
@@ -596,8 +598,8 @@ void Game::LoadNewSong(Symbol s1, Symbol s2) {
     mUsingMoveGraph = TheGameMode->Property("use_movegraph")->Int();
     if (s1 != s2) {
         RELEASE(mSongInfo);
-        mSongInfo = new SongInfoCopy(TheHamSongMgr.SongMgr::SongAudioData(s2));
-        mMaster->LoadOnlySongData(mSongInfo, true, (HamSongDataValidate)0);
+        mSongInfo = new SongInfoCopy(TheHamSongMgr.SongMgr::SongAudioData(Symbol(s2)));
+        mMaster->LoadOnlySongData(mSongInfo, true, kHamSongData_NoValidation);
         MultiTempoTempoMap *other =
             static_cast<MultiTempoTempoMap *>(HamSongData::sInstance->GetTempoMap());
         mMovesTempoMap = new MultiTempoTempoMap(*other);
@@ -796,6 +798,81 @@ bool Game::HandleWait() {
     return true;
 }
 
+void Game::Poll() {
+    static float sBeat = -1.0f;
+
+    if (!HandleWait()) {
+        if (!TheSongSequence.Done()) {
+            TheTaskMgr.SetSeconds(mGameInput->CurrentMs(mRealtime) * 0.001f, false);
+        }
+    } else {
+        float f = 0.0f;
+        if (TheGamePanel->GetDriveTime()) {
+            f = mGameInput->CurrentMs(mRealtime);
+            if (!mRealtime && mShuttle->IsActive()) {
+                f = PollShuttle();
+            }
+
+            float jumpBackTotalTime = 0;
+            if (!mRealtime && TheMaster) {
+                if (TheMaster->GetAudio()) {
+                    if (TheMaster->GetAudio()->GetSongStream()) {
+                        jumpBackTotalTime =
+                            TheMaster->GetAudio()->GetSongStream()->GetJumpBackTotalTime(
+                                f
+                            );
+                    }
+                }
+            }
+
+            float streamMsToBeat = MsToBeat(f + jumpBackTotalTime);
+            if (fabs(streamMsToBeat - sBeat) > 4.0f) {
+                TheTaskMgr.ResetBeatTaskTime(streamMsToBeat);
+            }
+            sBeat = streamMsToBeat;
+
+            if (!mBroadcastIntroEnd && 0.0f <= f && !TheHamDirector->GetGameStartHold()) {
+                MILO_LOG("Game::Poll: intro timer expired\n");
+                static Message intro_over("intro_over");
+                TheGamePanel->Handle(intro_over, true);
+                mBroadcastIntroEnd = true;
+            }
+            TheTaskMgr.SetSecondsAndBeat(f * 0.001f, streamMsToBeat, false);
+        }
+
+        if (!mPaused && !mRealtime) {
+            bool loaded = IsLoaded() > 0;
+            if (loaded) {
+                float ms = TheTaskMgr.Seconds(TaskMgr::kTaskTRVideo) * 1000.0f;
+                f = ms;
+                mSongPos = mSongDB->CalcSongPos(TheMaster, ms);
+                TheTaskMgr.SetSongPos(mSongPos);
+            }
+        }
+
+        if (f >= 0) {
+            mMaster->Poll(f);
+            float jumpFromMs;
+            float loopStartMs;
+            float loopEndMs;
+            if (TheMaster->DetectStreamJump(jumpFromMs, loopStartMs, loopEndMs)) {
+                float streamToBeat = MsToBeat(TheMaster->StreamMs());
+                float jumpFromBeat = MsToBeat(jumpFromMs);
+                float loopStartBeat = MsToBeat(loopStartMs);
+                float loopEndBeat = MsToBeat(loopEndMs);
+                TheTaskMgr.SetDeltaTime(
+                    kTaskBeats,
+                    (streamToBeat - loopEndBeat) + (loopStartBeat - jumpFromBeat)
+                );
+            }
+
+        } else {
+            mMaster->GetMidiParserMgr()->Poll();
+        }
+        mLastPollMs = f;
+    }
+}
+
 DataNode OnToggleMoveOverlay(DataArray *a) {
     sMoveOverlayToggle = !sMoveOverlayToggle;
     if (TheGame && TheGame->GetMoveDir()) {
@@ -825,24 +902,53 @@ DataNode OnCycleAutoplay(DataArray *a) {
         autoplay = sAutoplayStates.back();
     } else {
         int idx = 0;
-        int size = sAutoplayStates.size();
-        for (; idx < size; idx++) {
+        for (; idx < sAutoplayStates.size(); idx++) {
             if (sAutoplayStates[idx] == autoplay) {
                 break;
             }
         }
-        if (idx == 0) {
-            autoplay = sAutoplayStates[0];
+        int size = sAutoplayStates.size();
+        int mod;
+        if (size == 0) {
+            mod = 0;
         } else {
-            int mod = (idx + 1) % size;
+            mod = (idx + 1) % size;
             if (mod < 0) {
                 mod += size;
             }
-            autoplay = sAutoplayStates[mod];
         }
+        autoplay = sAutoplayStates[mod];
     }
     player_data->SetAutoplay(autoplay);
     return autoplay;
+}
+
+DataNode OnCycleTestDancer(DataArray *a) {
+    HamPlayerData *player_data = TheGameData->Player(0);
+    MILO_ASSERT(player_data, 0xaf);
+    String dancer(player_data->GetCurrentTestDancer());
+    std::vector<String> &testDancers = player_data->GetTestDancers();
+
+    if (!testDancers.empty()) {
+        int i;
+        for (i = 0; i < testDancers.size(); i++) {
+            if (testDancers[i] == dancer) {
+                break;
+            }
+        }
+
+        int size = testDancers.size();
+        if (i != 0) {
+            i = (i + 1) % size;
+            if (i < 0) {
+                i += size;
+            }
+        }
+        dancer = testDancers[i];
+    }
+
+    player_data->SetCurrentTestDancer(dancer);
+    return dancer;
 }
 
 DataNode OnToggleCharFeedback(DataArray *a) {
@@ -862,8 +968,6 @@ DataNode OnToggleSongRecordDouble(DataArray *a) {
     return MoveDir::sGameRecord;
 }
 
-DataNode OnCycleTestDancer(DataArray *);
-
 DataNode OnDumpMoves(DataArray *) {
     std::vector<HamMoveKey> keys;
     TheHamDirector->MoveKeys(kDifficultyExpert, TheHamDirector->GetMoveDir(), keys);
@@ -878,8 +982,8 @@ DataNode OnDumpMoves(DataArray *) {
 
 void GameInit() {
     GameModeInit();
-    REGISTER_OBJ_FACTORY(GamePanel)
-    REGISTER_OBJ_FACTORY(BustAMovePanel)
+    GamePanel::Register();
+    BustAMovePanel::Register();
     TheDebug.AddExitCallback(GameTerminate);
     TheSongSequence.Init();
     sAutoplayStates.push_back("maximum");

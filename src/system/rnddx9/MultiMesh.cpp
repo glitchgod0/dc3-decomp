@@ -33,8 +33,8 @@ void DxMultiMesh::DrawShowing() {
         if (mMesh->NumBones() != 0) {
             MILO_LOG("MultiMesh: mesh can't be skinned\n");
         } else {
-            DxMesh *mesh = static_cast<DxMesh *>(mMesh.Ptr());
-            if (mesh->OwnerCanDraw() && TheRnd.DrawMode() != Rnd::kDrawOcclusion
+            DxMesh *owner = static_cast<DxMesh *>(mMesh->GeomOwner());
+            if (owner->CanDraw() && TheRnd.DrawMode() != Rnd::kDrawOcclusion
                 && TheRnd.DrawMode() == Rnd::kDrawNormal) {
                 DrawBatchedNewGfx();
             }
@@ -42,106 +42,79 @@ void DxMultiMesh::DrawShowing() {
     }
 }
 
-static D3DVERTEXELEMENT9 sVertexElement[] = {
+static D3DVERTEXELEMENT9 gMultiMeshVertexDecl[] = {
     { 0,
-      offsetof(CompressedVertex_Xbox, mPosX),
-      D3DDECLTYPE_FLOAT3,
-      D3DDECLMETHOD_DEFAULT,
-      D3DDECLUSAGE_POSITION,
-      0 },
+     offsetof(CompressedVertex_Xbox, mPosX),
+     D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT,
+     D3DDECLUSAGE_POSITION, 0 },
     { 0,
-      offsetof(CompressedVertex_Xbox, mColor),
-      D3DDECLTYPE_D3DCOLOR,
-      D3DDECLMETHOD_DEFAULT,
-      D3DDECLUSAGE_COLOR,
-      0 },
+     offsetof(CompressedVertex_Xbox, mColor),
+     D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT,
+     D3DDECLUSAGE_COLOR, 0 },
     { 0,
-      offsetof(CompressedVertex_Xbox, mTex),
-      D3DDECLTYPE_FLOAT16_2,
-      D3DDECLMETHOD_DEFAULT,
-      D3DDECLUSAGE_TEXCOORD,
-      0 },
+     offsetof(CompressedVertex_Xbox, mTex),
+     D3DDECLTYPE_FLOAT16_2, D3DDECLMETHOD_DEFAULT,
+     D3DDECLUSAGE_TEXCOORD, 0 },
     { 0,
-      offsetof(CompressedVertex_Xbox, mNormal),
-      D3DDECLTYPE_DEC4N,
-      D3DDECLMETHOD_DEFAULT,
-      D3DDECLUSAGE_NORMAL,
-      0 },
+     offsetof(CompressedVertex_Xbox, mNormal),
+     D3DDECLTYPE_DEC4N, D3DDECLMETHOD_DEFAULT,
+     D3DDECLUSAGE_NORMAL, 0 },
     { 0,
-      offsetof(CompressedVertex_Xbox, mTangent),
-      D3DDECLTYPE_DEC4N,
-      D3DDECLMETHOD_DEFAULT,
-      D3DDECLUSAGE_TANGENT,
-      0 },
+     offsetof(CompressedVertex_Xbox, mTangent),
+     D3DDECLTYPE_DEC4N, D3DDECLMETHOD_DEFAULT,
+     D3DDECLUSAGE_TANGENT, 0 },
     { 0,
-      offsetof(CompressedVertex_Xbox, mWeight),
-      D3DDECLTYPE_UDEC4N,
-      D3DDECLMETHOD_DEFAULT,
-      D3DDECLUSAGE_BLENDWEIGHT,
-      0 },
+     offsetof(CompressedVertex_Xbox, mWeight),
+     D3DDECLTYPE_UDEC4N, D3DDECLMETHOD_DEFAULT,
+     D3DDECLUSAGE_BLENDWEIGHT, 0 },
     { 0,
-      offsetof(CompressedVertex_Xbox, mIndices),
-      D3DDECLTYPE_UBYTE4,
-      D3DDECLMETHOD_DEFAULT,
-      D3DDECLUSAGE_BLENDINDICES,
-      0 },
+     offsetof(CompressedVertex_Xbox, mIndices),
+     D3DDECLTYPE_UBYTE4, D3DDECLMETHOD_DEFAULT,
+     D3DDECLUSAGE_BLENDINDICES, 0 },
     { 1, 0, D3DDECLTYPE_UINT1, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 1 },
     D3DDECL_END()
 };
 
-static D3DVERTEXELEMENT9 sMutableVertexElement[] = {
+static D3DVERTEXELEMENT9 gMultiMeshMutableVertexDecl[] = {
     { 0,
-      offsetof(RndMesh::Vert, pos),
-      D3DDECLTYPE_FLOAT4,
-      D3DDECLMETHOD_DEFAULT,
-      D3DDECLUSAGE_POSITION,
-      0 },
+     offsetof(RndMesh::Vert, pos),
+     D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT,
+     D3DDECLUSAGE_POSITION, 0 },
     { 0,
-      offsetof(RndMesh::Vert, norm),
-      D3DDECLTYPE_FLOAT4,
-      D3DDECLMETHOD_DEFAULT,
-      D3DDECLUSAGE_NORMAL,
-      0 },
+     offsetof(RndMesh::Vert, norm),
+     D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT,
+     D3DDECLUSAGE_NORMAL, 0 },
     { 0,
-      offsetof(RndMesh::Vert, boneWeights),
-      D3DDECLTYPE_FLOAT4,
-      D3DDECLMETHOD_DEFAULT,
-      D3DDECLUSAGE_BLENDWEIGHT,
-      0 },
+     offsetof(RndMesh::Vert, boneWeights),
+     D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT,
+     D3DDECLUSAGE_BLENDWEIGHT, 0 },
     { 0,
-      offsetof(RndMesh::Vert, color),
-      D3DDECLTYPE_FLOAT4,
-      D3DDECLMETHOD_DEFAULT,
-      D3DDECLUSAGE_COLOR,
-      0 },
+     offsetof(RndMesh::Vert, color),
+     D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT,
+     D3DDECLUSAGE_COLOR, 0 },
     { 0,
-      offsetof(RndMesh::Vert, tex),
-      D3DDECLTYPE_FLOAT2,
-      D3DDECLMETHOD_DEFAULT,
-      D3DDECLUSAGE_TEXCOORD,
-      0 },
+     offsetof(RndMesh::Vert, tex),
+     D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT,
+     D3DDECLUSAGE_TEXCOORD, 0 },
     { 0,
-      offsetof(RndMesh::Vert, bone0),
-      D3DDECLTYPE_SHORT4,
-      D3DDECLMETHOD_DEFAULT,
-      D3DDECLUSAGE_BLENDINDICES,
-      0 },
+     offsetof(RndMesh::Vert, bone0),
+     D3DDECLTYPE_SHORT4, D3DDECLMETHOD_DEFAULT,
+     D3DDECLUSAGE_BLENDINDICES, 0 },
     { 0,
-      offsetof(RndMesh::Vert, tangent),
-      D3DDECLTYPE_FLOAT4,
-      D3DDECLMETHOD_DEFAULT,
-      D3DDECLUSAGE_TANGENT,
-      0 },
+     offsetof(RndMesh::Vert, tangent),
+     D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT,
+     D3DDECLUSAGE_TANGENT, 0 },
     { 1, 0, D3DDECLTYPE_UINT1, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 1 },
     D3DDECL_END()
 };
 
 void DxMultiMesh::Init() {
-    REGISTER_OBJ_FACTORY(DxMultiMesh);
-    HRESULT hr = TheDxRnd.Device()->CreateVertexDeclaration(sVertexElement, &sVertexDecl);
+    DxMultiMesh::Register();
+    HRESULT hr =
+        TheDxRnd.Device()->CreateVertexDeclaration(gMultiMeshVertexDecl, &sVertexDecl);
     DX_ASSERT(hr, 0x97);
     hr = TheDxRnd.Device()->CreateVertexDeclaration(
-        sMutableVertexElement, &sMutableVertexDecl
+        gMultiMeshMutableVertexDecl, &sMutableVertexDecl
     );
     DX_ASSERT(hr, 0x9A);
 }
@@ -208,9 +181,8 @@ void DxMultiMesh::DrawBatchedNewGfx() {
         face_count = owner->mNumFaces;
     }
     face_count *= 3;
-    TheShaderMgr.SetVConstant(
-        kVShader_MultiMeshIndices, Vector4(face_count, face_count, face_count, face_count)
-    );
+    float fFace = face_count;
+    TheShaderMgr.SetVConstant(kVShader_MultiMeshIndices, fFace);
     RndMat *mtl = owner->Mat();
     int inst_xfm_slot_stop =
         RndSpline::GlobalDefaultSpline() == nullptr ? kVShader_TransformEndSlot : 173;

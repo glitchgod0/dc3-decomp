@@ -60,6 +60,12 @@ BinStream &operator<<(BinStream &bs, const ObjRefConcrete<T1, class ObjectDir> &
     return bs;
 }
 
+template <class T1>
+BinStream &operator>>(BinStream &bs, ObjRefConcrete<T1, class ObjectDir> &ptr) {
+    ptr.Load(bs, true, nullptr);
+    return bs;
+}
+
 template <class T1, class T2>
 bool ObjRefConcrete<T1, T2>::Load(BinStream &bs, bool print, ObjectDir *dir) {
     char buf[128];
@@ -103,12 +109,6 @@ ObjPtr<T>::ObjPtr(Hmx::Object *owner, T *ptr) : ObjRefConcrete<T>(ptr), mOwner(o
 template <class T>
 ObjPtr<T>::ObjPtr(const ObjPtr &p) : ObjRefConcrete<T>(p), mOwner(p.mOwner) {}
 
-template <class T>
-BinStream &operator>>(BinStream &bs, ObjPtr<T> &ptr) {
-    ptr.Load(bs, true, nullptr);
-    return bs;
-}
-
 #pragma endregion
 #pragma region ObjOwnerPtr
 // ------------------------------------------------
@@ -133,15 +133,6 @@ ObjOwnerPtr<T>::~ObjOwnerPtr() {}
 template <class T>
 Hmx::Object *ObjOwnerPtr<T>::RefOwner() const {
     return ObjRefConcrete<T>::mObject->RefOwner();
-}
-
-// template <class T1>
-// BinStream &operator<<(BinStream &bs, const ObjOwnerPtr<T1> &ptr);
-
-template <class T1>
-BinStream &operator>>(BinStream &bs, ObjOwnerPtr<T1> &ptr) {
-    ptr.Load(bs, true, nullptr);
-    return bs;
 }
 
 #pragma endregion
@@ -272,6 +263,15 @@ typename ObjPtrVec<T1, T2>::iterator ObjPtrVec<T1, T2>::FindRef(ObjRef *ref) {
 }
 
 template <class T1, class T2>
+void ObjPtrVec<T1, T2>::swap(int idx1, int idx2) {
+    iterator it1 = begin() + idx1;
+    iterator it2 = begin() + idx2;
+    T1 *obj = *it1;
+    Set(it1, *it2);
+    Set(it2, obj);
+}
+
+template <class T1, class T2>
 template <typename Cmp>
 void ObjPtrVec<T1, T2>::sort(const Cmp &cmp) {
     MemDoTempAllocations tmp;
@@ -298,6 +298,16 @@ void ObjPtrVec<T1, T2>::unique() {
                 obj = *it;
                 ++it;
             }
+        }
+    }
+}
+
+template <class T1, class T2>
+void ObjPtrVec<T1, T2>::merge(const ObjPtrVec &other) {
+    for (auto it = other.begin(); it != other.end(); ++it) {
+        T1 *cur = *it;
+        if (find(*it) == end()) {
+            push_back(cur);
         }
     }
 }
@@ -340,8 +350,9 @@ BinStream &operator<<(BinStream &bs, const ObjPtrVec<T1, ObjectDir> &c) {
     bs << c.size();
     MILO_ASSERT(c.Owner(), 0x525);
     for (auto it = c.begin(); it != c.end(); ++it) {
-        if (*it) {
-            bs << (*it)->Name();
+        T1 *obj = *it;
+        if (obj) {
+            bs << obj->Name();
         } else {
             bs << "";
         }

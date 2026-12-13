@@ -1,4 +1,5 @@
 #pragma once
+#include "obj/Msg.h"
 #include "utl/Symbol.h"
 
 // forward decs
@@ -66,11 +67,13 @@ class RingBuffer {
 public:
     RingBuffer() : mSize(0), mBuffer(0) {}
     ~RingBuffer();
+
     void Reset();
     void Init(int size);
     int Write(void *data, int len);
     int Peek(void *data, int len);
     int Read(void *data, int len);
+    const void *Buffer() const { return mBuffer; }
 
 private:
     int mSize; // 0x0
@@ -79,3 +82,8 @@ private:
     int mWriteIx; // 0xc
     int mReadIx; // 0x10
 };
+
+DECLARE_MESSAGE(MicrophonesChangedMsg, "microphones_changed")
+MicrophonesChangedMsg(bool activeMicRemoved) : Message(Type(), activeMicRemoved) {}
+bool WasActiveMicRemoved() const { return mData->Int(2); }
+END_MESSAGE

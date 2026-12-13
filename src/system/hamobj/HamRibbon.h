@@ -27,10 +27,12 @@ public:
 
     OBJ_MEM_OVERLOAD(0x19)
     NEW_OBJ(HamRibbon)
+    REGISTER_OBJ(HamRibbon)
 
     void Reset();
     void ConstructMesh();
     void UpdateChase();
+    void UpdateMesh();
 
 protected:
     HamRibbon();

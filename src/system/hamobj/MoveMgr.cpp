@@ -18,8 +18,15 @@
 #include "os/System.h"
 #include "rndobj/PropAnim.h"
 #include "rndobj/PropKeys.h"
+#include "stl/_pair.h"
 #include <algorithm>
 #include <climits>
+
+MoveMgr *TheMoveMgr;
+
+const char *unusedmovemgrstringlol(int i, const char *c1, const char *c2) {
+    return MakeString("%d %s %s", i, c1, c2);
+}
 
 MoveMgr::MoveMgr() : mLayout(nullptr), mPrevMoveVariant(nullptr) {
     mMovesDir = nullptr;
@@ -347,7 +354,8 @@ void MoveMgr::ComputePotentialMoves(std::set<const MoveParent *> &result, int iM
                 if (mRoutineParents[0][iMoveIndex - 1]) {
                     const MoveParent *prev = mRoutineParents[0][iMoveIndex - 1];
                     FOREACH (adj, prev->mNext) {
-                        if ((*adj)->IsValidForMiniGame()) {
+                        const MoveParent *cur = *adj;
+                        if (cur->IsValidForMiniGame()) {
                             result.insert(*adj);
                         }
                     }
@@ -434,21 +442,29 @@ void MoveMgr::SongInit() {
         mExpertPracticeKeys = nullptr;
 }
 
-void MoveMgr::NextMovesToShow(DataArray *a, int measure) {
-    MILO_LOG("MoveMgr: next moves to show for measure %d\n", measure);
-    if (mTempSongChoices.size() < measure + 1) {
-        mTempSongChoices.resize(measure + 1);
+void MoveMgr::NextMovesToShow(DataArray *result, int iMoveIndex) {
+    MILO_LOG("MoveMgr: next moves to show for measure %d\n", iMoveIndex);
+    if (mTempSongChoices.size() < iMoveIndex + 1) {
+        mTempSongChoices.resize(iMoveIndex + 1);
     }
-    if (!mTempSongChoices[measure].mMoves[0]) {
+
+    const auto moves = mTempSongChoices[iMoveIndex].mMoves;
+    if (!moves[0]) {
         MILO_LOG("MoveMgr: oh no they are not ready yet!\n");
-        PrepareNextChoiceSet(measure - 1);
+        PrepareNextChoiceSet(iMoveIndex - 1);
     }
+
+    int count = 0;
     for (int i = 0; i < 4; i++) {
-        MILO_LOG("\t%s\n", mTempSongChoices[measure].mMoves[i]->GetName());
+        if (moves[i]) {
+            MILO_LOG("\t%s\n", moves[i]->GetName());
+            count++;
+        } else
+            break;
     }
-    a->Resize(4);
+    result->Resize(4);
     for (int i = 0; i < 4; i++) {
-        a->Node(i) = mTempSongChoices[measure].mMoves[i]->GetName();
+        result->Node(i) = moves[i % count]->GetName();
     }
 }
 
@@ -754,4 +770,142 @@ void MoveMgr::FillRoutineFromVerses(int highest_measure) {
         }
     }
     FillRoutineFromParents(highest_measure);
+}
+
+void MoveMgr::ComputeLoadedMoveSet() {
+    mMovesNeeded.clear();
+    unsigned int numChoices = mTempSongChoices.size();
+    unsigned int numRoutines = mRoutine[0].size();
+    int u4 = numRoutines > numChoices ? numRoutines : numChoices;
+    mRoutine[0].resize(u4);
+    mTempSongChoices.resize(u4);
+
+    auto routineIt = mRoutine[0].begin();
+    auto choiceIt = mTempSongChoices.begin();
+    for (int i = 0; i < u4; i++, routineIt++, choiceIt++) {
+        if (routineIt->first) {
+            mMovesNeeded.insert(routineIt->first);
+            if (routineIt->second && routineIt->second != routineIt->first) {
+                mMovesNeeded.insert(routineIt->second);
+            }
+        } else if (choiceIt->mMoves[0]) {
+            const MoveParent **moves = choiceIt->mMoves;
+            for (int j = 0; j < kNumDifficulties; j++) {
+                if (moves[j]) {
+                    MoveVariant *var = moves[j]->mMoveVariants.front();
+                    mMovesNeeded.insert(var);
+                }
+            }
+        }
+    }
+}
+
+void MoveMgr::FillInRoutineAt(int player, int measure) {
+    const MoveParent *mp = mRoutineParents[player][measure];
+    if (mp) {
+        const MoveVariant *preferredMV = GetRoutinePreferredVariant(player, measure);
+        auto &pair = mRoutine[player].at(measure);
+        pair = std::make_pair(nullptr, nullptr);
+        if (measure > 0) {
+            auto &prevPair = mRoutine[player][measure - 1];
+            const MoveParent *prevParent = mRoutineParents[player][measure - 1];
+            const MoveVariant *prevPreferred =
+                GetRoutinePreferredVariant(player, measure - 1);
+            if (!prevPreferred) {
+                prevPreferred = prevPair.first;
+            }
+            if (!mWholeMoveGraph.FindVariantPair(
+                    prevPair.second,
+                    pair.first,
+                    prevParent,
+                    mp,
+                    prevPreferred,
+                    preferredMV,
+                    mPreferredSong,
+                    false
+                )) {
+                prevPair.second = prevPreferred ? prevPreferred : prevPair.first;
+            }
+        }
+        if (measure < mRoutineParents[player].size() - 1) {
+            auto &nextPair = mRoutine[player][measure + 1];
+            const MoveParent *nextParent = mRoutineParents[player][measure + 1];
+            const MoveVariant *nextPreferred =
+                GetRoutinePreferredVariant(player, measure + 1);
+            if (!mWholeMoveGraph.FindVariantPair(
+                    pair.second,
+                    nextPair.first,
+                    mp,
+                    nextParent,
+                    preferredMV,
+                    nextPreferred,
+                    mPreferredSong,
+                    false
+                )) {
+                nextPair.first = nextPreferred ? nextPreferred : nextPair.second;
+            }
+        }
+        if (!pair.first) {
+            pair.first = preferredMV;
+            if (!preferredMV) {
+                pair.first = pair.second;
+                if (!pair.second) {
+                    pair.first = mp->mMoveVariants.front();
+                    if (!mPreferredSong.Null()) {
+                        for (int i = 0; i < (int)mp->mMoveVariants.size(); i++) {
+                            if (mp->mMoveVariants[i]->mSongName == mPreferredSong) {
+                                pair.first = mp->mMoveVariants[i];
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!pair.second) {
+            pair.second = preferredMV;
+            if (!preferredMV) {
+                pair.second = pair.first;
+            }
+        }
+    }
+}
+
+int MoveMgr::ComputeRandomChoiceSet(int iMoveIndex) {
+    MILO_LOG("MoveMgr: compute moves for measure %d:\n", iMoveIndex);
+    if (mTempSongChoices.size() < iMoveIndex + 1) {
+        mTempSongChoices.resize(iMoveIndex + 1);
+    }
+    auto &choices = mTempSongChoices[iMoveIndex];
+    std::set<const MoveParent *> possibleMoves;
+    ComputePotentialMoves(possibleMoves, iMoveIndex);
+    int numPossibleMoves = possibleMoves.size();
+    if (numPossibleMoves == 0) {
+        return 0;
+    }
+    int indices[4];
+    int max = 4;
+    if (numPossibleMoves <= 4) {
+        max = numPossibleMoves;
+        for (int i = 0; i < numPossibleMoves; i++) {
+            indices[i] = i;
+        }
+    } else {
+        for (int i = 0; i < 4; i++) {
+            indices[i] = RandomInt(0, numPossibleMoves);
+        }
+        std::sort(&indices[0], &indices[4]);
+    }
+
+    int ret = 0;
+    int idx = 0;
+    for (auto it = possibleMoves.begin(); it != possibleMoves.end() && ret < max;
+         ++it, ++idx) {
+        if (idx >= indices[ret]) {
+            MILO_LOG("\t%s\n", (*it)->GetName());
+            choices.mMoves[ret] = *it;
+            ret++;
+        }
+    }
+    return ret;
 }

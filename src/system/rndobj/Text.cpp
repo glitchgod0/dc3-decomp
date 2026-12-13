@@ -23,6 +23,7 @@
 #include "utl/MemMgr.h"
 #include "utl/UTF8.h"
 #include "wordwrap.h"
+#include <cwchar>
 #include <set>
 
 bool RndText::sBlacklightModeEnabled = false;
@@ -186,64 +187,57 @@ void RndText::FontMap::CleanupSyncMeshes() {
 }
 
 void RndText::FontMap::SetupCharacter(
-    unsigned short us2,
-    float &f3,
-    float f4,
+    unsigned short c,
+    float &x,
+    float baseZ,
     const StyleState &state,
-    unsigned short us6,
-    float circle,
+    unsigned short prevChar,
+    float circleCircumference,
     FitType fitType,
     float indentation
 ) {
-    if (fitType == 7 && us2 == 10) {
-        f3 += indentation;
+    if (fitType == kFitScrollMarqueeWrapAlways && c == 10) {
+        x += indentation;
     } else {
-        int i5 = font->CharPage(us2);
+        int i5 = font->CharPage(c);
         if (i5 < 0) {
             return;
         }
         Page *page = pages[i5];
-        float fc0, fbc;
+        float width, advance;
         if (!font->CharWidthAdvanceCoords(
-                us2, fc0, fbc, page->vertIt[0].tex, page->vertIt[2].tex
+                c, width, advance, page->vertIt[0].tex, page->vertIt[2].tex
             )) {
             return;
         }
 
-        float f11 = font->Kerning(us6, us2);
-        f3 += f11 + state.kerning * state.size;
-        if (fc0 > 0) {
-            f11 = fc0;
-        } else {
-            f11 = fbc;
-        }
+        x += font->Kerning(prevChar, c) + state.kerning * state.size;
+        width = width > 0 ? width : advance;
+
         float f8 = 0;
         if (font->Monospace()) {
-            f8 = Min((fbc - f11) / 2.0f, 0.0f);
+            f8 = Max((advance - width) / 2.0f, 0.0f);
         }
-        float fvar9 = state.size;
-        fc0 = fvar9 * f11;
-        f11 = fvar9 * f8;
-        if (fc0 <= 0) {
+        width = state.size * width;
+        float f11 = state.size * f8;
+        if (width <= 0) {
             return;
         }
-        float f13 = state.zOffset * fvar9 + f4;
+        float f13 = state.zOffset * state.size + baseZ;
         float aspect8 = font->AspectRatio();
-        float f10 = state.italics * fvar9;
-        page->vertIt->pos.Set(f10 + f11 + f3, 0, f13);
-        float fvar1 = f13 - (aspect8 * indentation);
-        reinterpret_cast<Vector3 &>(page->vertIt->tangent).Set((f11 + f3) - f10, 0, fvar1);
-        reinterpret_cast<Vector3 &>(page->vertIt[1].tangent)
-            .Set(((f11 + f3) - f10) + fc0, fvar1, 0);
-        reinterpret_cast<Vector3 &>(page->vertIt[2].tangent)
-            .Set(((f11 + f3) + fc0) + fvar1, 0, f13);
-        if (circle != 0) {
+        float f10 = state.italics * state.size;
+        float fvar1 = f13 - (aspect8 * state.size);
+        page->vertIt[0].pos.Set(f10 + f11 + x, 0, f13);
+        page->vertIt[0].tangent.AsVector3().Set((f11 + x) - f10, 0, fvar1);
+        page->vertIt[1].tangent.AsVector3().Set(((f11 + x) - f10) + width, 0, fvar1);
+        page->vertIt[2].tangent.AsVector3().Set(((f11 + x) + width) + f10, 0, f13);
+        if (circleCircumference != 0) {
             float fvar10 = (page->vertIt[2].tangent.x - page->vertIt[0].tangent.x) / 2
                 + page->vertIt[0].tangent.x;
-            Transform xfm = XfmOnCircleEdge(circle, fvar10);
+            Transform xfm = XfmOnCircleEdge(circleCircumference, fvar10);
             Vector3 tmp;
             Scale(xfm.m.x, fvar10, tmp);
-            xfm.v -= tmp;
+            Subtract(xfm.v, tmp, xfm.v);
             Multiply(page->vertIt[0].pos, xfm, page->vertIt[0].pos);
             Multiply(page->vertIt[1].pos, xfm, page->vertIt[1].pos);
             Multiply(page->vertIt[2].pos, xfm, page->vertIt[2].pos);
@@ -258,7 +252,7 @@ void RndText::FontMap::SetupCharacter(
             page->vertIt[3].color = state.textColor;
         // advance to the next set of 4 verts
         page->vertIt = &page->vertIt[4];
-        f3 += state.size * fbc;
+        x += state.size * advance;
     }
 }
 
@@ -332,56 +326,58 @@ void RndText::FontMap3d::CleanupSyncMeshes() {
 }
 
 void RndText::FontMap3d::SetupCharacter(
-    unsigned short us2,
-    float &f3,
-    float f4,
+    unsigned short c,
+    float &x,
+    float baseZ,
     const StyleState &state,
-    unsigned short us6,
-    float circle,
+    unsigned short prevChar,
+    float circleCircumference,
     FitType fitType,
     float indentation
 ) {
-    float f100, ffc;
-    RndMesh *localf8;
-    if (font->CharWidthAdvanceMesh(us2, f100, ffc, &localf8)) {
-        float kerning = font->Kerning(us6, us2);
-        f3 += (kerning + state.kerning) * state.size;
-        kerning = f100 > 0 ? f100 : ffc;
+    float width, advance;
+    RndMesh *pMesh;
+    if (font->CharWidthAdvanceMesh(c, width, advance, &pMesh)) {
+        x += (font->Kerning(prevChar, c) + state.kerning) * state.size;
+        width = width > 0 ? width : advance;
+
         float f5 = 0;
         if (font->Monospace()) {
-            f5 = Min((ffc - kerning) / 2, 0.0f);
+            f5 = Max((advance - width) / 2, 0.0f);
         }
-        float fvar6 = state.size;
-        f100 = fvar6 * kerning;
-        kerning = fvar6 * f5;
-        if (f100 > 0) {
-            f4 += state.zOffset * fvar6;
-            if (localf8 && meshIt != meshes.end()) {
+        float f6 = state.size * f5;
+        width *= state.size;
+
+        if (width > 0) {
+            baseZ += state.zOffset * state.size;
+            if (pMesh && meshIt != meshes.end()) {
                 RndMesh *it = *meshIt++;
-                it->SetGeomOwner(localf8);
+                it->SetGeomOwner(pMesh);
                 Transform tff0;
                 tff0.v = font->CharOriginOffset();
                 tff0.v *= state.size;
-                tff0.v.x += kerning + f3;
-                tff0.v.z += f4;
-                tff0.m.x.x = font->FontUnitInverse() * state.size;
-                tff0.m.x.y = tff0.m.x.x * 0;
-                tff0.m.x.z = tff0.m.x.y;
-                tff0.m.y.x = tff0.m.x.y;
-                tff0.m.y.y = tff0.m.x.x;
-                tff0.m.y.z = tff0.m.x.y;
-                tff0.m.z.x = tff0.m.x.y;
-                tff0.m.z.y = tff0.m.x.y;
-                tff0.m.z.z = tff0.m.x.x;
-                if (circle != 0) {
-                    float fvar = f100 / 2 + tff0.v.x;
-                    Transform tfa0 = XfmOnCircleEdge(circle, fvar);
+                tff0.v.x += f6 + x;
+                tff0.v.z += baseZ;
+                float scale = font->FontUnitInverse() * state.size;
+                tff0.m.x.x = scale;
+                tff0.m.y.y = scale;
+                tff0.m.z.z = scale;
+                scale *= 0;
+                tff0.m.x.y = scale;
+                tff0.m.x.z = scale;
+                tff0.m.y.x = scale;
+                tff0.m.y.z = scale;
+                tff0.m.z.x = scale;
+                tff0.m.z.y = scale;
+                if (circleCircumference != 0) {
+                    float fvar = width / 2 + tff0.v.x;
+                    Transform tfa0 = XfmOnCircleEdge(circleCircumference, fvar);
                     tff0.v.x -= fvar;
                     Multiply(tff0, tfa0, tff0);
                 }
                 it->SetLocalXfm(tff0);
             }
-            f3 += state.size * ffc;
+            x += state.size * advance;
         }
     }
 }
@@ -773,17 +769,15 @@ void RndText::Mats(std::list<class RndMat *> &mats, bool) {
 
 void RndText::DrawShowing() {
     SizeCheck();
-    int i11 = 0;
+    int numMaterials = 0;
     FOREACH (it, mFontMap) {
-        i11 += (*it)->NumMaterials();
+        numMaterials += (*it)->NumMaterials();
     }
-    // Hmx::Color *colors = (Hmx::Color *)_alloca(i11 * sizeof(Hmx::Color));
-    float *colors = (float *)_alloca(i11 * sizeof(Hmx::Color));
+    Hmx::Color *colors = (Hmx::Color *)_alloca(numMaterials * sizeof(Hmx::Color));
+    int colorIdx = 0;
     FOREACH (it, mFontMap) {
-        for (int i = 0; i < (*it)->NumMaterials(); i++) {
-            RndMat *mat = (*it)->Material(i);
-            Hmx::Color *curColor = (Hmx::Color *)&colors[i * 4];
-            *curColor = mat->GetColor();
+        for (int i = 0; i < (*it)->NumMaterials(); colorIdx++, i++) {
+            colors[colorIdx] = (*it)->Material(i)->GetColor();
         }
     }
     bool b3 = false;
@@ -794,9 +788,7 @@ void RndText::DrawShowing() {
                 b3 = true;
                 FontMapBase *font = mFontMap[idx];
                 for (int i = 0; i < font->NumMaterials(); i++) {
-                    RndMat *mat = font->Material(i);
-                    Hmx::Color *curColor = (Hmx::Color *)&colors[i * 4];
-                    mat->SetRGBA(*curColor);
+                    font->Material(i)->SetRGBA(it->fontColor);
                 }
             }
         }
@@ -809,8 +801,9 @@ void RndText::DrawShowing() {
         for (int i = 0; i < (*it)->NumMeshes(); i++) {
             RndMesh *curMesh = (*it)->Mesh(i);
             if (curMesh) {
+                UIManager *ui = TheUI;
                 if (sBlacklightModeEnabled && (*it)->IsBlacklight()
-                    && TheUI->BlacklightScreenEnabled()) {
+                    && ui->BlacklightScreenEnabled()) {
                     QueueBlacklightPacket(curMesh, mCloneOffset, mNumClones);
                 } else {
                     DrawMesh(curMesh, mCloneOffset, mNumClones);
@@ -819,11 +812,10 @@ void RndText::DrawShowing() {
         }
     }
     if (b3) {
+        colorIdx = 0;
         FOREACH (it, mFontMap) {
-            for (int i = 0; i < (*it)->NumMaterials(); i++) {
-                RndMat *mat = (*it)->Material(i);
-                Hmx::Color *curColor = (Hmx::Color *)&colors[i * 4];
-                mat->SetColor(*curColor);
+            for (int i = 0; i < (*it)->NumMaterials(); colorIdx++, i++) {
+                (*it)->Material(i)->SetColor(colors[colorIdx]);
             }
         }
     }
@@ -989,16 +981,16 @@ void RndText::SetTextASCII(const char *cstr) {
 }
 
 void RndText::ConstructMeshes(
-    const std::vector<RndText::Line> &lines, const Hmx::Rect &rect, float f3
+    const std::vector<RndText::Line> &lines, const Hmx::Rect &rect, float scale
 ) {
-    unkc8 = f3;
+    unkc8 = scale;
     mCachedNumLines = lines.size();
     mCachedRect = rect;
     FOREACH (it, mFontMap) {
         (*it)->AllocateMeshes(this, mFixedLength);
     }
     if (mStyles[0].font) {
-        StyleState state(this, f3);
+        StyleState state(this, scale);
         for (int i = 0; i < lines.size(); i++) {
             const Line &curLine = lines[i];
             unsigned short usIt = 0;
@@ -1045,9 +1037,8 @@ void RndText::SizeCheck() {
                 RndMesh *curMesh = (*it)->Mesh(i);
                 if (curMesh) {
                     float fref;
-                    if (CalcScreenHeight(
-                            curFontBase->AspectRatio() * state.size, curMesh, fref
-                        )) {
+                    float f1 = curFontBase->AspectRatio() * state.size;
+                    if (CalcScreenHeight(f1, curMesh, fref)) {
                         float f11 = curFontBase->FontUnit() * curFontBase->AspectRatio();
                         float f10 = fref < 127.5f ? fref : 127.5f;
                         if ((f11 * 1.25f < f10 && (s6594 != this || s6590 < fref))) {
@@ -1177,102 +1168,157 @@ void RndText::UpdateText() {
 void RndText::FitTextJust() {
     BuildFontMaps(true);
     std::vector<RndText::Line> lines;
-    std::vector<unsigned short> wide;
-    float f9 = 1;
-    int ret = ConvertTextToWide(mText.c_str(), wide);
-    float *floats = (float *)_alloca((ret + 2) * sizeof(float));
-    OnComputeCharWidths(wide.begin(), floats, false);
+    std::vector<unsigned short> buffer;
+    float scale = 1;
+    int len = ConvertTextToWide(mText.c_str(), buffer);
+    float *charWidths = (float *)_alloca((len + 2) * sizeof(float));
+    OnComputeCharWidths(buffer.begin(), charWidths, false);
     Hmx::Rect rect;
-    WrapText(wide.begin(), ret, floats, lines, rect, 1);
-    float f10 = mStyles[0].size;
-    float f7 = 0.2f;
+    WrapText(buffer.begin(), len, charWidths, lines, rect, scale);
+    float max = mStyles[0].size;
+    float min = 0.2f;
+    float cur;
     if ((mWidth && rect.w > mWidth) || (mHeight && rect.h > mHeight)) {
-        float f11 = mStyles[0].size;
-        float f6 = 0.2f;
-        while (f10 - f7 > 0.2f) {
-            f11 = (f6 + f10) / 2;
-            f9 = f11 / mStyles[0].size;
-            WrapText(wide.begin(), ret, floats, lines, rect, f9);
+        cur = max;
+        while (max - min > 0.2f) {
+            cur = (min + max) / 2;
+            scale = cur / mStyles[0].size;
+            WrapText(buffer.begin(), len, charWidths, lines, rect, scale);
             if ((mWidth && rect.w > mWidth) || (mHeight && rect.h > mHeight)) {
-                f7 = f6;
-                f10 = f11;
+                max = cur;
+            } else {
+                min = cur;
             }
-            f6 = f7;
         }
-        if (f10 == f11) {
-            f9 = f7 / mStyles[0].size;
-            WrapText(wide.begin(), ret, floats, lines, rect, f9);
+        if (max == cur) {
+            scale = min / mStyles[0].size;
+            WrapText(buffer.begin(), len, charWidths, lines, rect, scale);
         }
     }
-    ConstructMeshes(lines, rect, f9);
+    ConstructMeshes(lines, rect, scale);
 }
 
 void RndText::FitTextScroll() {
     BuildFontMaps(true);
     std::vector<RndText::Line> lines;
-    std::vector<unsigned short> wide;
-    int ret = ConvertTextToWide(mText.c_str(), wide);
-    float *floats = (float *)_alloca((ret + 2) * sizeof(float));
+    std::vector<unsigned short> buffer;
+    int len = ConvertTextToWide(mText.c_str(), buffer);
+    float *charWidths = (float *)_alloca((len + 2) * sizeof(float));
     mNumSubTexts = 0;
     mEnterCheckPts.clear();
     mExitCheckPts.clear();
-    OnComputeCharWidths(wide.begin(), floats, false);
+    OnComputeCharWidths(buffer.begin(), charWidths, false);
     mScrollEnabled = false;
-    float f12 = 0;
-    float f11 = mWidth;
-    float f13 = f12;
+    float advancedWidth = 0;
+    float oldWidth = mWidth;
     Hmx::Rect rect;
-    if (floats[ret] > f11 || mFitType == kFitScrollMarqueeWrapAlways) {
+    if (charWidths[len] > mWidth || mFitType == kFitScrollMarqueeWrapAlways) {
         mWidth = 0;
         mScrollEnabled = true;
-        RndFontBase *font = mStyles[0].font;
+        RndFontBase *font = GetSafeFont(mStyles[0]);
         MILO_ASSERT(font, 0xA9E);
         if (font) {
-            unsigned short us;
-            DecodeUTF8(us, "8");
-            float fref;
-            font->CharAdvance(us, us, fref);
-            rect.x = mStyles[0].size;
-            f12 = (rect.x + 0x2c + fref) * rect.x;
+            unsigned short wcx;
+            DecodeUTF8(wcx, "8");
+            float advance;
+            font->CharAdvance(wcx, wcx, advance);
+            advancedWidth = (mStyles[0].kerning + advance) * mStyles[0].size;
         }
     }
-    WrapText(wide.begin(), ret, floats, lines, rect, 1);
+    WrapText(buffer.begin(), len, charWidths, lines, rect, 1);
     ConstructMeshes(lines, rect, 1);
     if (mScrollEnabled) {
-        mWidth = f11;
+        mWidth = oldWidth;
         mNumClones = 1;
-        mScrollTimeMs = f13;
-        mScrollSpeed = mScrollRate * f12 * -0.001f;
+        mScrollTimeMs = 0;
+        mScrollSpeed = mScrollRate * advancedWidth * -0.001f;
         if (mFitType == kFitScrollMarqueeWrapAlways) {
-            mScrollOffset = f11;
-            mEnterOffset = f11;
+            mScrollOffset = mWidth;
+            mEnterOffset = mWidth;
             mNumSubTexts++;
-            mFullStringLength = mIndentation * (float)mNumSubTexts + floats[ret];
+            mFullStringLength = mIndentation * (float)mNumSubTexts + charWidths[len];
             mEnterCheckPts.push_back(mFullStringLength);
-            mEnterCheckPts.push_back(f13);
+            mEnterCheckPts.push_front(0);
             mExitCheckPts.push_back(mFullStringLength);
             mCloneOffset = mFullStringLength;
-            f11 = f12;
-            if (f13 < f12) {
-                while (f13 < mFullStringLength) {
-                    if (mWidth < f11)
-                        break;
-                    f11 += f12;
-                    mNumClones++;
-                }
+
+            for (float w = mFullStringLength; mFullStringLength > 0 && w <= mWidth;
+                 w += mFullStringLength) {
+                mNumClones++;
             }
+
             mEnteredIdx = -1;
             mExitedIdx = -1;
         } else {
-            mScrollOffset = f13;
-            mFullStringLength = floats[ret];
-            mCloneOffset = f13;
+            mScrollOffset = 0;
+            mFullStringLength = charWidths[len];
+            mCloneOffset = 0;
         }
         mScrollTriggerTime = mScrollDelay;
         for (int i = 0; i < mFontMap.size(); i++) {
             mFontMap[i]->SetupScrolling();
         }
     }
+}
+
+void RndText::FitTextEllipsis() {
+    BuildFontMaps(true);
+    std::vector<Line> lines;
+    std::vector<unsigned short> buffer;
+    int len = ConvertTextToWide(mText.c_str(), buffer);
+    float *charWidths = (float *)_alloca((len + 5) * sizeof(float));
+    OnComputeCharWidths(buffer.begin(), charWidths, false);
+
+    Hmx::Rect r;
+
+    if (charWidths[len] > mWidth) {
+        int wlen = wcslen(L"...");
+        int max = len;
+        int min = 1;
+        while (max > min + 1) {
+            int mid = (min + max) >> 1;
+            if (charWidths[mid] >= mWidth) {
+                max = mid;
+            } else {
+                min = mid;
+            }
+        }
+        int bigLen = min + wlen;
+
+        unsigned short *u11 =
+            (unsigned short *)_alloca((min + wlen + 1) * sizeof(unsigned short));
+        memcpy(u11, buffer.begin(), min * 2);
+        if (mFixedLength > wlen + 1 && bigLen > mFixedLength) {
+            bigLen = mFixedLength;
+        }
+        int diff = bigLen - wlen;
+        wcscpy((wchar_t *)&u11[diff], L"...");
+        BuildFontMaps(true);
+        OnComputeCharWidths(u11, charWidths, false);
+        WrapText(u11, bigLen, charWidths, lines, r, 1);
+
+        while (diff > 1
+               && (lines.size() > 1 || r.w >= mWidth || wcschr(L" .,", u11[diff - 1]))) {
+            int i6 = bigLen-- * 0xe >> 4;
+            for (int i = bigLen; i >= i6; i--) {
+                if (u11[i] == 0x20) {
+                    bigLen = i + wlen;
+                    break;
+                }
+            }
+
+            diff = bigLen - wlen;
+            wcscpy((wchar_t *)&u11[diff], L"...");
+            BuildFontMaps(true);
+            OnComputeCharWidths(u11, charWidths, false);
+            WrapText(u11, bigLen, charWidths, lines, r, 1);
+        }
+
+    } else {
+        WrapText(buffer.begin(), len, charWidths, lines, r, 1);
+    }
+
+    ConstructMeshes(lines, r, 1);
 }
 
 void RndText::UpdateScrollOffsets() {
@@ -1362,120 +1408,152 @@ void RndText::UpdateScrollOffsets() {
     }
 }
 
-const unsigned short *
-RndText::ParseMarkup(const unsigned short *us1, StyleState &state, unsigned short &usref) {
-    const unsigned short *p = us1 + 1;
-    bool is2f = *p == 0x2F;
-    if (is2f) {
-        p++;
+const unsigned short *RndText::ParseMarkup(
+    const unsigned short *c, StyleState &state, unsigned short &substitute
+) {
+    bool isSlash = *++c == '/';
+    if (isSlash) {
+        c++;
     }
-    usref = 0;
-    if (WStrniCmp(p, (const unsigned short *)L"sup", 3) == 0) {
-        if (is2f) {
-            state.size = state.scale * state.curStyle->size;
+    substitute = 0;
+    if (WStrniCmp(c, (const unsigned short *)L"sup", 3) == 0) {
+        float mult;
+        if (isSlash) {
+            mult = state.curStyle->size;
         } else {
-            state.size = state.scale * state.curStyle->size * gSuperscriptScale;
+            mult = state.curStyle->size * gSuperscriptScale;
         }
-        p += 3;
-    } else if (WStrniCmp(p, (const unsigned short *)L"gtr", 3) == 0) {
-        if (is2f) {
-            state.size = state.scale * state.curStyle->size;
+        c += 3;
+        state.size = state.scale * mult;
+    } else if (WStrniCmp(c, (const unsigned short *)L"gtr", 3) == 0) {
+        c += 3;
+        float mult;
+        if (isSlash) {
+            mult = state.curStyle->size;
         } else {
-            state.size = state.scale * state.curStyle->size * gGuitarScale;
+            mult = state.curStyle->size * gGuitarScale;
         }
-        if (is2f) {
-            state.zOffset = state.zOffset;
-        } else {
-            state.zOffset = gGuitarZOffset;
-        }
-        p += 3;
-    } else if (WStrniCmp(p, (const unsigned short *)L"it", 2) == 0) {
-        if (is2f) {
+        state.size = state.scale * mult;
+        state.zOffset = isSlash ? state.curStyle->zOffset : gGuitarZOffset;
+    } else if (WStrniCmp(c, (const unsigned short *)L"it", 2) == 0) {
+        c += 2;
+        if (isSlash) {
             state.italics = state.curStyle->italics;
         } else {
             state.italics = state.curStyle->italics + 0.1f;
         }
-        p += 2;
-    } else if (WStrniCmp(p, (const unsigned short *)L"color", 5) == 0) {
-        if (is2f) {
+    } else if (WStrniCmp(c, (const unsigned short *)L"color", 5) == 0) {
+        c += 5;
+        if (isSlash) {
+            // what is happening here
             state.textColor = state.curStyle->textColor;
-            p += 5;
+            // memcpy(&state.textColor, &state.curStyle->textColor, sizeof(Hmx::Color));
         } else {
-            int r, g, b;
-            int a = state.textColor.alpha * 256.0f;
-            swscanf((const wchar_t *)p, L"%d %d %d %d", r, g, b, a);
-            state.textColor.red = (float)r * 0.003921569f;
-            state.textColor.green = (float)g * 0.003921569f;
-            state.textColor.blue = (float)b * 0.003921569f;
-            state.textColor.alpha = (float)a * 0.003921569f;
-            p += 6;
+            c += 1;
+            int r = 0, g = 0, b = 0;
+            int a = state.textColor.alpha * 255.999f;
+            swscanf((const wchar_t *)c, L"%d %d %d %d", &r, &g, &b, &a);
+            state.textColor.red = (float)r / 255.0f;
+            state.textColor.green = (float)g / 255.0f;
+            state.textColor.blue = (float)b / 255.0f;
+            state.textColor.alpha = (float)a / 255.0f;
         }
-    } else if (WStrniCmp(p, (const unsigned short *)L"&#", 2) == 0) {
-        int x = 0x3F;
-        swscanf((const wchar_t *)p, L"%d", x);
-        usref = x;
-        p += 2;
-    } else if (WStrniCmp(p, (const unsigned short *)L"nobreak", 7) == 0) {
-        if (is2f) {
+    } else if (WStrniCmp(c, (const unsigned short *)L"&#", 2) == 0) {
+        c += 2;
+        int x = '?';
+        swscanf((const wchar_t *)c, L"%d", &x);
+        substitute = x;
+    } else if (WStrniCmp(c, (const unsigned short *)L"nobreak", 7) == 0) {
+        c += 7;
+        if (isSlash) {
             state.brk = true;
         } else {
             state.brk = false;
         }
-        p += 7;
-    } else if (WStrniCmp(p, (const unsigned short *)L"alt", 3) == 0) {
-        p += 3;
-        if (is2f) {
-            for (; *p != L'>' && *p != L'\0'; p++)
+    } else if (WStrniCmp(c, (const unsigned short *)L"alt", 3) == 0) {
+        c += 3;
+        if (isSlash) {
+            for (; *c != L'>' && *c != L'\0'; c++)
                 ;
         }
-        // more...
+
+        unsigned short cur = *c;
+        bool b4 = false;
+        int i11 = 1;
+        if (cur >= 0x32 && cur <= 0x39) {
+            i11 = cur - 0x30;
+            c++;
+        } else if (cur == 0x62 || cur == 0x42) {
+            b4 = true;
+            if (mStyles.size() <= 1) {
+                i11 = 0;
+            }
+            RndFontBase *fontBase = GetSafeFont(mStyles[i11]);
+            if (fontBase && FontMapIndex(fontBase, true) == -1) {
+                FontMapBase *fontMapBase = AcquireFontMap(fontBase);
+                fontMapBase->SetBlacklight(true);
+                mFontMap.push_back(fontMapBase);
+            }
+            c++;
+        }
+
+        if (isSlash) {
+            i11 = 0;
+        }
+        if (i11 >= mStyles.size()) {
+            i11 = 0;
+        }
+
+        state.curStyle = &mStyles[i11];
+        memcpy(&state, state.curStyle, sizeof(StyleBase));
+        state.fontMapIndex =
+            FontMapIndex(GetSafeFont(*state.curStyle), state.curStyle->blacklight || b4);
+        state.size *= state.scale;
     }
 
-    while (true) {
-        if (*p == L'>') {
-            return ++p;
-        }
-        if (*p == L'\0') {
-            break;
-        }
-        p++;
+    while (*c != '>' && *c != '\0') {
+        c++;
+    }
+    if (*c != '\0') {
+        c++;
     }
 
-    return p;
+    return c;
 }
 
-void RndText::ReplaceMissingCharacters(std::vector<unsigned short> &vec) {
-    std::map<RndFontBase *, std::set<unsigned short> > fontMap;
-    std::vector<unsigned short> localUSVec;
-    bool b6 = false;
+void RndText::ReplaceMissingCharacters(std::vector<unsigned short> &buffer) {
+    std::map<RndFontBase *, std::set<unsigned short> > missingChars;
+    std::vector<unsigned short> origBufferCopy;
+    bool copied = false;
     StyleState state(this, 1);
-    auto vecIt = vec.begin();
+    auto vecIt = buffer.begin();
     unsigned short curUS = *vecIt;
     while (curUS != 0) {
         curUS = *vecIt;
-        if (curUS == 0x3C && mMarkup) {
-            unsigned short ref = curUS;
-            vecIt = (unsigned short *)ParseMarkup(vecIt, state, ref);
+        if (curUS == '<' && mMarkup) {
+            vecIt = (unsigned short *)ParseMarkup(vecIt, state, curUS);
             vecIt--;
         } else if (curUS != 10 && state.fontMapIndex != -1) {
             FontMapBase *base = mFontMap[state.fontMapIndex];
             if (base) {
                 RndFontBase *font = base->Font();
                 if (font && !font->CharDefined(curUS)) {
-                    fontMap[font].insert(curUS);
-                    unsigned short shorts[] = { 0x25A1, 0x3F, 0x23, 0x2A, 0x21, 0x39 };
-                    for (int i = 0; i < 6; i++) {
-                        curUS = shorts[i];
-                        if (font->CharDefined(curUS)) {
+                    missingChars[font].insert(curUS);
+
+                    curUS = 0;
+                    unsigned short shorts[] = { 0x25A1, '?', '#', '*', '!', '9' };
+                    for (int i = 0; i < (int)DIM(shorts); i++) {
+                        unsigned short curShort = shorts[i];
+                        if (font->CharDefined(curShort)) {
+                            curUS = curShort;
                             break;
                         }
-                        curUS = 0;
                     }
                     if (curUS == 0) {
-                        std::vector<unsigned short> chars = font->Chars();
-                        for (int i = 0; i < chars.size(); i++) {
-                            unsigned short cur = chars[i];
-                            bool isSpace = cur == 0x20 || cur == 0xA0;
+                        std::vector<unsigned short> validChars = font->Chars();
+                        for (int i = 0; i < validChars.size(); i++) {
+                            unsigned short cur = validChars[i];
+                            bool isSpace = cur == ' ' || cur == 0xA0;
                             if (!isSpace) {
                                 curUS = cur;
                                 break;
@@ -1483,22 +1561,24 @@ void RndText::ReplaceMissingCharacters(std::vector<unsigned short> &vec) {
                         }
                     }
                     if (curUS != 0) {
-                        if (!b6) {
-                            localUSVec = vec;
-                            b6 = true;
+                        if (!copied) {
+                            origBufferCopy = buffer;
+                            copied = true;
                         }
                         *vecIt = curUS;
                     }
                 }
             }
         }
+        curUS = *++vecIt;
     }
-    FOREACH (it, fontMap) {
+    FOREACH (it, missingChars) {
         RndFontBase *key = it->first;
+        auto &set = it->second;
         String outputStr = MakeString(
-            "%s:%s char%s (", PathName(this), TextToken(), it->second.size() > 1 ? "s" : ""
+            "%s:%s char%s (", PathName(this), TextToken(), set.size() > 1 ? "s" : ""
         );
-        FOREACH (charIt, it->second) {
+        FOREACH (charIt, set) {
             unsigned short curChar = *charIt;
             bool displayable =
                 !(curChar < 0x20 || curChar >= 0xFF || curChar == 0x25
@@ -1506,14 +1586,14 @@ void RndText::ReplaceMissingCharacters(std::vector<unsigned short> &vec) {
 
             outputStr += MakeString(
                 "%s'%c' 0x%02X",
-                charIt == it->second.begin() ? ", " : "",
+                charIt == set.begin() ? "" : ", ",
                 displayable ? (char)curChar : '?',
                 curChar
             );
         }
         outputStr += MakeString(") missing from %s in string \"", PathName(key));
-        for (int i = 0; i < localUSVec.size(); i++) {
-            unsigned short curChar = localUSVec[i];
+        for (int i = 0; i < origBufferCopy.size(); i++) {
+            unsigned short curChar = origBufferCopy[i];
             if (curChar == 0) {
                 break;
             }
@@ -1532,9 +1612,10 @@ void RndText::ReplaceMissingCharacters(std::vector<unsigned short> &vec) {
     }
 }
 
-void RndText::QueueBlacklightPacket(RndMesh *mesh, float f2, int i3) {
+void RndText::QueueBlacklightPacket(RndMesh *pMesh, float cloneOffset, int numClones) {
+    unsigned int count = sBlacklightPacketCount;
     unsigned int cursize = sBlacklightPacketPool.capacity();
-    if (sBlacklightPacketCount >= cursize) {
+    if (count >= cursize) {
         unsigned int newsize = 8;
         if (cursize != 0) {
             newsize = cursize * 2;
@@ -1542,10 +1623,10 @@ void RndText::QueueBlacklightPacket(RndMesh *mesh, float f2, int i3) {
         sBlacklightPacketPool.resize(newsize);
     }
     BlacklightPacket &packet = sBlacklightPacketPool[sBlacklightPacketCount++];
-    packet.mpMesh = mesh;
-    packet.mColor = mesh->Mat()->GetColor();
-    packet.mCloneOffset = f2;
-    packet.mNumClones = i3;
+    packet.mpMesh = pMesh;
+    packet.mColor = pMesh->Mat()->GetColor();
+    packet.mCloneOffset = cloneOffset;
+    packet.mNumClones = numClones;
     packet.mpCam = RndCam::Current();
 }
 
@@ -1619,6 +1700,196 @@ RndText::FontMapBase *RndText::AcquireFontMap(RndFontBase *fontBase) {
     found->SetFont(fontBase);
     found->ResetDisplayableChars();
     return found;
+}
+
+int RndText::ConvertTextToWide(
+    const char *utf8, stlpmtx_std::vector<unsigned short> &buffer
+) {
+    char empty = 0;
+    if (!utf8) {
+        utf8 = &empty;
+    }
+    int len = strlen(utf8);
+
+    {
+        MemDoTempAllocations tmp;
+        buffer.resize(len * 2 + 1);
+        buffer[0] = 0;
+    }
+
+    unsigned short *p = buffer.begin();
+
+    if (mCapsMode == kForceUpper) {
+        unsigned short ezkett;
+        DecodeUTF8(ezkett, "\xC3\x9F");
+        unsigned short *u4;
+        if (mFixedLength) {
+            u4 = p + mFixedLength;
+        } else {
+            u4 = nullptr;
+        }
+        for (; *utf8 != '\0' && p != u4; ++p) {
+            unsigned short w;
+            utf8 += DecodeUTF8(w, utf8);
+            if (w == ezkett) {
+                *p++ = 0x53;
+                if (p == u4)
+                    break;
+                *p = 0x53;
+            } else {
+                *p = WToUpper(w);
+            }
+        }
+    } else if (mCapsMode == kForceLower) {
+        while (*utf8 != '\0') {
+            unsigned short w;
+            utf8 += DecodeUTF8(w, utf8);
+            *p++ = WToLower(w);
+        }
+    } else {
+        while (*utf8 != '\0') {
+            utf8 += DecodeUTF8(*p++, utf8);
+        }
+    }
+
+    *p = 0;
+    ReplaceMissingCharacters(buffer);
+    return p - buffer.begin();
+}
+
+int RndText::OnComputeCharWidths(
+    const unsigned short *in, float *charWidths, bool externalUsage
+) {
+    StyleState style(this, 1);
+    std::vector<unsigned short> negChars;
+    std::vector<unsigned short> missingChars;
+    std::vector<RndFontBase *> missingFonts;
+    float widthSet = 0;
+    charWidths[0] = 0;
+    const unsigned short *p = in;
+    float *widthIt = &charWidths[1];
+    unsigned short advanceChar = 0;
+    while (*p != '\0') {
+        unsigned short cur = *p;
+        if (cur == 0x3C && mMarkup) {
+            unsigned short sub = 0;
+            const unsigned short *pMarkup = ParseMarkup(p, style, sub);
+            for (; p < pMarkup; widthIt++, p++) {
+                *widthIt = widthSet;
+            }
+            if (sub != 0) {
+                widthIt--;
+                p--;
+                cur = sub;
+            } else {
+                continue;
+            }
+        }
+        if (cur != 0) {
+            if (style.fontMapIndex != -1) {
+                FontMapBase *base = mFontMap[style.fontMapIndex];
+                RndFontBase *font = base->Font();
+                if (font) {
+                    unsigned short oldCur = cur;
+                    float curAdvance;
+                    if (mFitType == kFitScrollMarqueeWrapAlways && cur == 10) {
+                        if (externalUsage) {
+                            widthSet += mIndentation;
+                        } else {
+                            mNumSubTexts++;
+                            mEnterCheckPts.push_back(
+                                (float)mNumSubTexts * mIndentation + widthSet
+                            );
+                            mExitCheckPts.push_back(
+                                (float)mNumSubTexts * mIndentation + widthSet
+                            );
+                        }
+                        if (font->CharAdvance(advanceChar, cur, curAdvance)) {
+                            base->IncrementDisplayableChars(cur);
+                        }
+                    } else if (font->CharAdvance(advanceChar, cur, curAdvance)) {
+                        curAdvance = (style.kerning + curAdvance) * style.size;
+                        if (curAdvance >= 0) {
+                            widthSet += curAdvance;
+                        } else if (
+                            cur != 10
+                            && std::find(negChars.begin(), negChars.end(), oldCur)
+                                == negChars.end()
+                        ) {
+                            negChars.push_back(oldCur);
+                        }
+                        base->IncrementDisplayableChars(cur);
+                        advanceChar = cur;
+                    } else if (cur != 10) {
+                        if (std::find(missingChars.begin(), missingChars.end(), cur)
+                            == missingChars.end()) {
+                            missingChars.push_back(cur);
+                        }
+                        if (std::find(missingFonts.begin(), missingFonts.end(), font)
+                            == missingFonts.end()) {
+                            missingFonts.push_back(font);
+                        }
+                    }
+                }
+            }
+            *widthIt = widthSet;
+            widthIt++;
+            p++;
+        }
+    }
+    if (missingChars.size() != 0) {
+        String n = MakeString("%s:%s '", PathName(this), TextToken());
+        String missing;
+        unsigned short c[2];
+        c[1] = 0;
+        for (int i = 0; i < missingChars.size(); i++) {
+            c[0] = missingChars[i];
+            n += MakeString("%s", WideCharToChar(c));
+            missing += MakeString("0x%02x ", missingChars[i]);
+        }
+        n += MakeString("\' (%s", missing);
+        String fonts;
+        for (int i = 0; i < missingFonts.size(); i++) {
+            fonts += MakeString("%s ", PathName(missingFonts[i]));
+        }
+        n += MakeString(") missing from font(s) (%s) in string \"", fonts);
+        for (auto p = in; *p != '\0'; p++) {
+            c[0] = *p;
+            n += MakeString("%s", WideCharToChar(c));
+        }
+        n += "\"";
+        for (int i = 0; i < n.length(); i++) {
+            if (n[i] == '%') {
+                n.replace(i, 1, "<PCNT>");
+                i++;
+            }
+        }
+        MILO_NOTIFY(n.c_str());
+    }
+    if (negChars.size() != 0) {
+        String n = MakeString("%s: '", PathName(this));
+        String neg;
+        unsigned short c[2];
+        c[1] = 0;
+        for (int i = 0; i < negChars.size(); i++) {
+            c[0] = negChars[i];
+            n += MakeString("%s", WideCharToChar(c));
+            neg += MakeString("0x%02x ", negChars[i]);
+        }
+        n += MakeString("' (%s", neg);
+        n += MakeString(
+            ") have negative widths from %s in string \"",
+            PathName(mFontMap[style.fontMapIndex]->Font())
+        );
+        for (auto p = in; *p != '\0'; p++) {
+            c[0] = *in; // FIXME: yeah this ain't right
+            n += MakeString("%s", WideCharToChar(c));
+        }
+        n += "\"";
+        MILO_NOTIFY(n.c_str());
+    }
+    *widthIt = widthSet;
+    return (widthIt - charWidths) - 1;
 }
 
 #pragma endregion

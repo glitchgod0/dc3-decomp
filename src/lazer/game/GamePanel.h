@@ -43,6 +43,7 @@ public:
     virtual void FinishLoad();
 
     NEW_OBJ(GamePanel)
+    REGISTER_OBJ(GamePanel)
 
     void SetGameOver(bool);
     bool IsPastStreamJumpPointOfNoReturn();
@@ -98,7 +99,7 @@ private:
     int mJitterIndex; // 0xe8
     int mJitterWindow; // 0xec
     float mLastAverage; // 0xf0
-    int mLastMs; // 0xf4
+    float mLastMs; // 0xf4
     bool mDriveTime; // 0xf8
     Timer *mPauseCountInTimer; // 0xfc
     bool mShouldCountIn; // 0x100

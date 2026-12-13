@@ -2,6 +2,7 @@
 #include "math/Utl.h"
 #include "os/CritSec.h"
 #include "os/Debug.h"
+#include "os/System.h"
 #include "os/Timer.h"
 #include "synth/FxSend.h"
 #include "synth360/EnvelopeGenerator.h"
@@ -12,19 +13,25 @@
 #include "xdk/XAPILIB.h"
 #include "xdk/xapilibi/handleapi.h"
 #include "xdk/xapilibi/synchapi.h"
+#include "xdk/xapilibi/sysinfoapi.h"
+#include "xdk/xapilibi/winbase.h"
+#include "xdk/xapilibi/winerror.h"
+#include "xdk/xaudio2/xapobase.h"
 #include "xdk/xaudio2/xaudio2.h"
+#include <cmath>
 #include <list>
 #include <deque>
 
-static int s_TotalInUseVoices = 0;
-
 HANDLE gEvent = INVALID_HANDLE_VALUE;
 HANDLE gVoiceThread = INVALID_HANDLE_VALUE;
+float s_MaxVoiceFreqRatio = 4;
 
 bool gShutdownVoiceThread = false;
 bool gHasPendingStopCommits = false;
 bool gCommitSyncVoices = false;
 bool gWasCommitSyncVoices = false;
+static int s_TotalInUseVoices = 0;
+static int s_TotalGCVoices = 0;
 int gCommitTag = 0;
 int gWasCommitTag = 0;
 int rolling = 0;
@@ -40,7 +47,76 @@ std::deque<PoolVoice> s_voiceGCInProgress;
 
 int Voice::sHeadsetTarget = -1;
 
-DWORD StartVoiceThreadEntry(void *);
+DWORD StartVoiceThreadEntry(void *) {
+    rolling++;
+    WaitForSingleObject(gEvent, -1);
+    while (!gShutdownVoiceThread) {
+        {
+            CritSecTracker cst(&gLockPendingLists);
+            gInProgressVoices = gPendingVoices;
+            gPendingVoices.clear();
+            gWasCommitSyncVoices = false;
+            if (gCommitSyncVoices) {
+                gCommitSyncVoices = false;
+                gWasCommitSyncVoices = true;
+                gWasCommitTag = gCommitTag;
+                gInProgressSyncVoices = gPendingSyncVoices;
+                gPendingSyncVoices.clear();
+            }
+        }
+        if (gInProgressVoices.size() != 0) {
+            FOREACH (it, gInProgressVoices) {
+                (*it)->blockingStart(true);
+            }
+            gInProgressVoices.clear();
+        }
+        if (gInProgressSyncVoices.size() != 0) {
+            FOREACH (it, gInProgressSyncVoices) {
+                (*it)->blockingStart(true);
+            }
+            gInProgressSyncVoices.clear();
+        }
+        if (gWasCommitSyncVoices && TheXboxSynth) {
+            HRESULT hr = TheXboxSynth->GetXAudio2()->CommitChanges(0);
+            MILO_ASSERT(SUCCEEDED(hr), 0x76);
+        }
+        {
+            CritSecTracker cst(&gVoiceGC);
+            int i = 0;
+            DWORD ticks = GetTickCount() - 500000;
+            for (auto it = s_voiceGC.begin(); it != s_voiceGC.end();) {
+                s64 beeg = ticks - it->tickCount;
+                if (beeg < 0) {
+                    beeg += 0x100000000;
+                }
+                if (beeg < 50 && beeg != 0) {
+                    break;
+                }
+                s_voiceGCInProgress.push_back(*it);
+                s_voiceGC.pop_front();
+                s_TotalGCVoices--;
+                i++;
+                it = s_voiceGC.begin();
+                if (i >= 4) {
+                    break;
+                }
+            }
+        }
+        {
+            CritSecTracker cst(TheXboxSynth->GetVoiceDestructionCS());
+            FOREACH (it, s_voiceGCInProgress) {
+                PoolVoice &cur = *it;
+                cur.xVoice->DestroyVoice();
+                RELEASE(cur.eg);
+                RELEASE(cur.egParams);
+            }
+        }
+        s_voiceGCInProgress.clear();
+        rolling++;
+        WaitForSingleObject(gEvent, -1);
+    }
+    return 0;
+}
 
 void StartSynchronizedVoices() {
     if (!gShutdownVoiceThread) {
@@ -114,7 +190,14 @@ Voice::~Voice() {
     }
 }
 
-// clang-format off
+IXAudio2Voice *Voice::OutputVoice() {
+    if (mSend) {
+        return mSend->InputVoice();
+    } else {
+        return TheXboxSynth->GetMasteringVoice();
+    }
+}
+
 void Voice::Init(bool b1) {
     if (TheXboxSynth->GetMasteringVoice()) {
         if (!b1) {
@@ -122,34 +205,28 @@ void Voice::Init(bool b1) {
         }
         MILO_ASSERT(0 < mSampleRate && mSampleRate <= 48000, 0x160);
         MILO_ASSERT(mBuffer, 0x161);
-        if (mSend && !mSend->HasVoices()) {
+        if (mSend && !mSend->Initialized()) {
             FxSend *send = dynamic_cast<FxSend *>(mSend);
             send->RebuildChain();
         }
         XAUDIO2_SEND_DESCRIPTOR desc;
         desc.Flags = 0;
-        IXAudio2Voice* iv;
-        if(mSend){
-            iv = mSend->InputVoice();
-        } else {
-            iv = TheXboxSynth->GetMasteringVoice();
-        }
-        desc.pOutputVoice = iv;
-        std::vector <XAUDIO2_SEND_DESCRIPTOR> descs;
+        desc.pOutputVoice = OutputVoice();
+        std::vector<XAUDIO2_SEND_DESCRIPTOR> descs;
         if (desc.pOutputVoice) {
             descs.push_back(desc);
         }
         if (mReverbEnable) {
             XAUDIO2_SEND_DESCRIPTOR desc2;
             desc2.Flags = 0;
-            desc2.pOutputVoice = TheXboxSynth->GetReverbDmVoice();
+            desc2.pOutputVoice = TheXboxSynth->GetReverbVoice();
             descs.push_back(desc2);
             mReverbVoiceConnected = true;
         }
         XAUDIO2_SEND_DESCRIPTOR desc3;
         desc3.Flags = 0;
         desc3.pOutputVoice = TheXboxSynth->GetHeadsetSubmix(sHeadsetTarget);
-        if(desc3.pOutputVoice){
+        if (desc3.pOutputVoice) {
             descs.push_back(desc3);
         }
         XAUDIO2_VOICE_SENDS sends;
@@ -161,29 +238,30 @@ void Voice::Init(bool b1) {
         InitVoiceParameters(fmtex, xbuffer);
         MILO_ASSERT(!GetVoice(), 0x194);
 
-        XAUDIO2_VOICE_SENDS* sendsPtr = nullptr;
-        if(sends.SendCount){
+        XAUDIO2_VOICE_SENDS *sendsPtr = nullptr;
+        if (sends.SendCount) {
             sendsPtr = &sends;
-        } 
+        }
         HRESULT hr = createOrReuse(&mPoolVoice, mFmtHash, fmtex.wfx, sendsPtr);
-        
+
         MILO_ASSERT(SUCCEEDED(hr), 0x19D);
         MILO_ASSERT(GetVoice(), 0x19E);
         hr = GetVoice()->SubmitSourceBuffer(&xbuffer, nullptr);
         MILO_ASSERT(SUCCEEDED(hr), 0x1A3);
         UpdateMix();
-        if(GetVoice()){
+        if (GetVoice()) {
             GetVoice()->SetFrequencyRatio(mSpeed, 0);
         }
         mPoolVoice.egParams->AttackRate = mAttackRate;
         mPoolVoice.egParams->ReleaseRate = mReleaseRate;
         mPoolVoice.egParams->StartRelease = 0;
         mPoolVoice.egParams->IsDone = 0;
-        hr = GetVoice()->SetEffectParameters(0, mPoolVoice.egParams, sizeof(EnvelopeGeneratorParams), 0);
+        hr = GetVoice()->SetEffectParameters(
+            0, mPoolVoice.egParams, sizeof(EnvelopeGeneratorParams), 0
+        );
         MILO_ASSERT(SUCCEEDED(hr), 0x1B0);
     }
 }
-// clang-format on
 
 void Voice::blockingStart(bool b1) {
     if (!gShutdownVoiceThread && TheXboxSynth->GetMasteringVoice()) {
@@ -311,9 +389,10 @@ void Voice::SetData(const void *buffer, int bytes, int i) {
 }
 
 void Voice::SetSpeed(float f1) {
-    float speed = f1 > 0.01f ? f1 : 0.01f;
+    float speed = std::max(0.01f, f1);
     if (speed > 2 && mXMA) {
         MILO_NOTIFY_ONCE("can't pitch an XMA sound up more than one octave");
+        speed = 2;
     }
     mSpeed = speed;
     if (GetVoice()) {
@@ -332,8 +411,8 @@ void Voice::InitSourceBuffer(XAUDIO2_BUFFER &audio_buffer) {
             mLoopEnd = mNumSamples;
         }
         if (mXMA) {
-            mLoopStart -= (mLoopStart / 128) * 128;
-            mLoopEnd -= (mLoopEnd / 128) * 128;
+            mLoopStart -= (mLoopStart % 128);
+            mLoopEnd -= (mLoopEnd % 128);
         }
         audio_buffer.LoopCount = 0xff;
         audio_buffer.LoopBegin = mLoopStart;
@@ -374,29 +453,198 @@ bool Voice::HasPendingVoices() {
 
 bool Voice::IsPlaying() {
     START_AUTO_TIMER("voice_is_playing");
-    // yeah idk how to match this rn but hey 83 is good!
-    bool isPlaying;
     if (mState == kPendingStart) {
         return true;
+    } else if (!GetVoice()) {
+        return false;
+    } else if (mState == kStopped) {
+        return false;
+    } else if (mState == kPaused) {
+        return true;
     } else {
-        if (GetVoice() || mState == kStopped) {
-            isPlaying = false;
-        } else if (mState == kPaused) {
-            isPlaying = true;
+        XAUDIO2_VOICE_STATE voiceState;
+        GetVoice()->GetState(&voiceState, 0);
+        if (voiceState.BuffersQueued == 0 && voiceState.SamplesPlayed == 0) {
+            return false;
         } else {
-            XAUDIO2_VOICE_STATE *voiceState;
-            GetVoice()->GetState(voiceState, 0);
-            if (voiceState->BuffersQueued == 0 && voiceState->SamplesPlayed == 0) {
-                isPlaying = false;
-            } else {
-                XAUDIO2_FILTER_PARAMETERS *parameters;
-                if (TheXboxSynth->GetVoiceDestructionCS()->TryEnter()) {
-                    HRESULT hr = GetVoice()->GetEffectParameters(0, parameters, 16);
-                    TheXboxSynth->GetVoiceDestructionCS()->Exit();
-                    MILO_ASSERT(SUCCEEDED(hr), 0x2ff);
-                }
+            EnvelopeGeneratorParams params;
+            params.IsDone = 0;
+            if (TheXboxSynth->GetVoiceDestructionCS()->TryEnter()) {
+                HRESULT hr = GetVoice()->GetEffectParameters(0, &params, sizeof(params));
+                TheXboxSynth->GetVoiceDestructionCS()->Exit();
+                MILO_ASSERT(SUCCEEDED(hr), 0x2ff);
             }
+            return params.IsDone == 0;
         }
     }
-    return isPlaying;
+}
+
+void Voice::dispose(PoolVoice *pPoolVoice, unsigned int fmtHash) {
+    pPoolVoice->xVoice->FlushSourceBuffers();
+    if (mHasOutputVoices) {
+        XAUDIO2_VOICE_SENDS sends = { 0, nullptr };
+        pPoolVoice->xVoice->SetOutputVoices(&sends);
+        mHasOutputVoices = false;
+    }
+    pPoolVoice->tickCount = GetTickCount() - 500000;
+    {
+        CritSecTracker cst(&gVoiceGC);
+        s_voiceGC.push_back(*pPoolVoice);
+        s_TotalGCVoices++;
+        s_TotalInUseVoices--;
+    }
+    pPoolVoice->eg = nullptr;
+    pPoolVoice->egParams = nullptr;
+    pPoolVoice->xVoice = nullptr;
+}
+
+HRESULT Voice::createOrReuse(
+    PoolVoice *pPoolVoice,
+    unsigned int &fmtHash,
+    WAVEFORMATEX &format,
+    XAUDIO2_VOICE_SENDS *pSends
+) {
+    if (!TheXboxSynth->GetMasteringVoice()) {
+        return ERROR_SUCCESS;
+    } else {
+        MILO_ASSERT(pPoolVoice->eg == 0, 0x1C1);
+        pPoolVoice->eg = new EnvelopeGenerator();
+        MILO_ASSERT(mPoolVoice.egParams == 0, 0x1C3);
+        pPoolVoice->egParams = new EnvelopeGeneratorParams;
+
+        XAUDIO2_EFFECT_DESCRIPTOR fxi;
+        fxi.pEffect = static_cast<CXAPOBase *>(pPoolVoice->eg);
+        fxi.InitialState = false;
+        fxi.OutputChannels = mChannels;
+        XAUDIO2_EFFECT_CHAIN effectChain;
+        effectChain.EffectCount = 1;
+        effectChain.pEffectDescriptors = &fxi;
+        MemDoTempAllocations t;
+        {
+            CritSecTracker cst(TheXboxSynth->GetVoiceDestructionCS());
+            HRESULT hr = TheXboxSynth->GetXAudio2()->CreateSourceVoice(
+                &pPoolVoice->xVoice,
+                &format,
+                0,
+                s_MaxVoiceFreqRatio,
+                nullptr,
+                pSends,
+                &effectChain
+            );
+            if (hr != ERROR_SUCCESS) {
+                MEMORYSTATUS status;
+                char buffer[2048] = { 0 };
+                GlobalMemoryStatus(&status);
+                Hx_snprintf(
+                    buffer,
+                    sizeof(buffer),
+                    "XAudio2: CreateSourceVoice failed with 0x%X\n",
+                    hr
+                );
+                MemPrintOverview(-3, buffer + strlen(buffer));
+                MILO_FAIL(buffer);
+                return hr;
+            }
+        }
+        s_TotalInUseVoices++;
+        pPoolVoice->wav = format;
+        mHasOutputVoices = !pSends || pSends->SendCount > 0;
+        return ERROR_SUCCESS;
+    }
+}
+
+int Voice::GetAddr() {
+    if (GetVoice() && !mXMA) {
+        XAUDIO2_VOICE_STATE st;
+        GetVoice()->GetState(&st, 0);
+        unsigned int i4 = mStartSamp + st.SamplesPlayed;
+        if (mBuffer) {
+            unsigned int i1 = mBufferBytes / (mChannels * 2);
+            i4 = (i4 % i1) * mChannels;
+        } else {
+            i4 *= mChannels;
+        }
+        return i4 * 2;
+    } else {
+        return 0;
+    }
+}
+
+void Voice::InitVoiceParameters(XMA2WAVEFORMATEX &xma2Format, XAUDIO2_BUFFER buffer) {
+    if (mXMA) {
+        xma2Format.wfx.wFormatTag = 0x166;
+        xma2Format.wfx.nChannels = mChannels;
+        xma2Format.wfx.nSamplesPerSec = mSampleRate;
+        xma2Format.wfx.wBitsPerSample = 16;
+        xma2Format.wfx.cbSize = 0x22;
+        xma2Format.NumStreams = 1;
+        xma2Format.wfx.nBlockAlign =
+            (xma2Format.wfx.nChannels * xma2Format.wfx.wBitsPerSample) / 8;
+        if (mChannels == 1) {
+            xma2Format.ChannelMask = 4;
+        } else if (mChannels == 2) {
+            xma2Format.ChannelMask = 3;
+        } else if (mChannels == 5) {
+            xma2Format.ChannelMask = 0x60F;
+        }
+        xma2Format.SamplesEncoded = mNumSamples;
+        xma2Format.PlayBegin = buffer.PlayBegin;
+        xma2Format.PlayLength = buffer.PlayLength;
+        xma2Format.BytesPerBlock = 0x10000;
+        xma2Format.LoopBegin = buffer.LoopBegin;
+        xma2Format.LoopLength = buffer.LoopLength;
+        xma2Format.EncoderVersion = 4;
+        xma2Format.LoopCount = buffer.LoopCount;
+        xma2Format.BlockCount = ceilf(mBufferBytes / 65536.0f);
+    } else {
+        xma2Format.wfx.wFormatTag = 1;
+        xma2Format.wfx.nChannels = mChannels;
+        xma2Format.wfx.nSamplesPerSec = mSampleRate;
+        xma2Format.wfx.wBitsPerSample = 16;
+        xma2Format.wfx.nBlockAlign =
+            (xma2Format.wfx.nChannels * xma2Format.wfx.wBitsPerSample) / 8;
+        xma2Format.wfx.nAvgBytesPerSec =
+            xma2Format.wfx.nBlockAlign * xma2Format.wfx.nSamplesPerSec;
+        xma2Format.wfx.cbSize = 0;
+    }
+}
+
+void Voice::UpdateSends() {
+    if (GetVoice()) {
+        XAUDIO2_SEND_DESCRIPTOR desc;
+        desc.Flags = 0;
+        desc.pOutputVoice = OutputVoice();
+
+        XAUDIO2_VOICE_SENDS sends = { 1, &desc };
+
+        if (mReverbEnable) {
+            // FIXME: i called this "lmao" because it's gonna get destroyed
+            // once this branch goes out of scope
+            // this can't be what hmx wrote right? surely someone would've noticed this
+            XAUDIO2_SEND_DESCRIPTOR lmao[2];
+            lmao[0].Flags = 0;
+            lmao[0].pOutputVoice = TheXboxSynth->GetReverbVoice();
+            sends.SendCount = 1;
+            sends.pSends = lmao;
+            if (OutputVoice()) {
+                sends.SendCount = 2;
+            }
+        }
+
+        HRESULT hr;
+        if (!desc.pOutputVoice && !mReverbEnable) {
+            XAUDIO2_VOICE_SENDS nullSendList = { 0, nullptr };
+            hr = GetVoice()->SetOutputVoices(&nullSendList);
+            mHasOutputVoices = false;
+            mReverbVoiceConnected = false;
+        } else {
+            hr = GetVoice()->SetOutputVoices(&sends);
+            mHasOutputVoices = true;
+            if (mReverbEnable) {
+                mReverbVoiceConnected = true;
+            }
+        }
+        MILO_ASSERT(SUCCEEDED(hr), 0x462);
+        UpdateMix();
+    }
 }

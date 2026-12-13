@@ -44,10 +44,13 @@ public:
 
     OBJ_MEM_OVERLOAD(0x16)
     NEW_OBJ(FileMergerOrganizer)
+    REGISTER_OBJ(FileMergerOrganizer)
     static void Init();
 
     void StartLoad();
     void AddFileMerger(FileMerger *);
+
+    bool Has(FileMerger *);
 
 protected:
     FileMergerOrganizer();

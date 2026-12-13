@@ -35,7 +35,8 @@ StandardStream::ChannelParams::ChannelParams()
 StandardStream::StandardStream(
     File *f, float f1, float f2, Symbol ext, bool b1, bool b2, bool b3
 )
-    : mPollingEnabled(b2), mUseStreamReceiverFile(b3) {
+    : mPollingEnabled(b2), mUseStreamReceiverFile(b3), mStartMarker(String(), 0, 0),
+      mEndMarker(String(), 0, 0) {
     MILO_ASSERT(f, 0x4A);
     mExt = ext;
     mFile = f;
@@ -117,7 +118,29 @@ float StandardStream::GetTime() {
         return mStartMs;
 }
 
-// float StandardStream::GetJumpBackTotalTime() { return mAccumulatedLoopbacks; }
+float StandardStream::GetJumpBackTotalTime(float f1) const {
+    bool b2 = true;
+    float f5 = 0;
+    float f9 = 0;
+    for (int i = mJumpInstList.size() - 1; i >= 0; i--) {
+        const JumpInstance &cur = mJumpInstList[i];
+        if (f1 >= cur.mPlayedMs) {
+            f5 = cur.mPlayedMs;
+            f9 = cur.mTotalOffsetMs;
+            break;
+        }
+        b2 = false;
+    }
+    if (b2 && mJumpFromSamples != mJumpToSamples) {
+        float f8 = f9 + f5;
+        float fromMs = SampToMs(mJumpFromSamples);
+        float toMs = SampToMs(mJumpToSamples);
+        if (f8 < fromMs && (f1 - f5) + f8 >= fromMs) {
+            f9 += toMs - fromMs;
+        }
+    }
+    return f9;
+}
 
 float StandardStream::GetInSongTime() {
     float time = GetTime();
@@ -172,7 +195,7 @@ void StandardStream::LoadMarkerList(const char *cc) {
     int i98 = 0;
     stream >> i98;
     for (int i = 0; i < i98; i++) {
-        Marker marker;
+        Marker marker(String(), 0, 0);
         stream >> marker.name;
         stream >> marker.position;
         marker.posMS = ((float)marker.position * 1000.0f) / (float)i94;
@@ -486,12 +509,8 @@ float StandardStream::GetBufferAheadTime() const {
 void StandardStream::DoJump() {
     MILO_ASSERT(mJumpFromSamples != 0, 0x316);
     if (!mJumpFile.empty()) {
-        if (mFile) {
-            delete mFile;
-        }
-        if (mRdr) {
-            delete mRdr;
-        }
+        delete mFile;
+        delete mRdr;
         mFile = NewFile(mJumpFile.c_str(), 2);
         if (!mFile) {
             MILO_FAIL("\nCould not open %s", mJumpFile.c_str());
@@ -671,8 +690,7 @@ void StandardStream::PollStream() {
                 if (mCurrentSamp >= mJumpFromSamples && mCurrentSamp < mJumpToSamples) {
                     DoJump();
                 }
-            } else if (mJumpFromSamples > mJumpToSamples
-                       && mCurrentSamp >= mJumpFromSamples) {
+            } else if (mJumpFromSamples > mJumpToSamples && mCurrentSamp >= mJumpFromSamples) {
                 DoJump();
             }
         }
@@ -680,4 +698,80 @@ void StandardStream::PollStream() {
 
     UpdateVolumes();
     UpdateTime();
+}
+
+int StandardStream::ConsumeData(void **pcmIn, int samples, int startSamp) {
+    if (mGetInfoOnly) {
+        return 0;
+    }
+    int numChannels = mChannels.size();
+    int numPhysicalChannels = numChannels - mVirtualChans;
+    MILO_ASSERT(numChannels != 0, 0x1A9);
+    if (startSamp >= 0 && startSamp != mCurrentSamp) {
+        MILO_LOG("sample mismatch: expected %i, got %i\n", mCurrentSamp, startSamp);
+        mCurrentSamp = startSamp;
+    }
+
+    float *pcm[30];
+    MILO_ASSERT(numChannels < DIM(pcm), 0x1B3);
+
+    for (int i = 0; i < numChannels; i++) {
+        if (i < numPhysicalChannels) {
+            pcm[i] = ((float **)pcmIn)[i];
+        } else {
+            pcm[i] = (float *)mVirtBufs[i - numPhysicalChannels];
+        }
+    }
+
+    unsigned int samps = samples;
+    if (samples >= 0x800) {
+        samps = 0x800;
+    }
+
+    if (mJumpFromSamples > 0) {
+        if (mJumpFromSamples < mJumpToSamples) {
+            if (mCurrentSamp < mJumpToSamples) {
+                if (mCurrentSamp > mJumpFromSamples) {
+                    samps = 0;
+                } else if (mJumpFromSamples - mCurrentSamp < samps) {
+                    samps = mJumpFromSamples - mCurrentSamp;
+                }
+            }
+        } else if (mJumpFromSamples > mJumpToSamples) {
+            MILO_ASSERT(mCurrentSamp <= mJumpFromSamples, 0x1CF);
+            if (mJumpFromSamples - mCurrentSamp < samps) {
+                samps = mJumpFromSamples - mCurrentSamp;
+            }
+        }
+    }
+
+    FOREACH (it, mChannels) {
+        uint bytes = (*it)->BytesWriteable();
+        int i6 = bytes >> 1;
+        if (i6 < (int)samps) {
+            samps = i6;
+        }
+    }
+
+    if (samps != 0) {
+        int size = mFloatSamples ? 4 : 2;
+        FOREACH (it, mChanMaps) {
+            memcpy(pcm[it->second], pcm[it->first], size * samps);
+        }
+        for (int i = 0; i < numChannels; i++) {
+            if (mFloatSamples) {
+                short tmpBuf[2048];
+                for (uint j = 0; j < samps; j++) {
+                    float cur = pcm[i][j] * 32767;
+                    ClampEq(cur, -32767.0f, 32767.0f);
+                    tmpBuf[j] = cur;
+                }
+                mChannels[i]->WriteData(tmpBuf, samps << 1);
+            } else {
+                mChannels[i]->WriteData(pcm[i], samps << 1);
+            }
+        }
+    }
+    mCurrentSamp += samps;
+    return samps;
 }

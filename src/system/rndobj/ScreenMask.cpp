@@ -66,20 +66,24 @@ void RndScreenMask::DrawShowing() {
     if (TheRnd.DrawMode() == Rnd::kDrawNormal) {
         float fw = TheRnd.Width();
         float fh = TheRnd.Height();
-        if (RndCam::Current()->TargetTex()) {
+        RndCam *cur = RndCam::Current(); // stupid and
+        int tex = (int)cur->TargetTex(); // i hate it
+        if (tex) {
             fw = RndCam::Current()->TargetTex()->Width();
             fh = RndCam::Current()->TargetTex()->Height();
         }
-        if (!mUseCurrentRect && RndCam::Current()->TargetTex()) {
-            if (RndCam::Current()->ScreenRect() != Hmx::Rect(0, 0, 1, 1)) {
+        if (!mUseCurrentRect && tex) {
+            if (RndCam::Current()->ScreenRect() == Hmx::Rect(0, 0, 1, 1)) {
+                // do nothing
+            } else {
                 MILO_NOTIFY_ONCE(
                     "%s: Overriding camera screen_rect not supported with render texture",
                     Name()
                 );
             }
         }
-        RndCam *cur = RndCam::Current();
-        if (!mUseCurrentRect && !cur->TargetTex()) {
+        if (!mUseCurrentRect && !RndCam::Current()->TargetTex()) {
+            cur = RndCam::Current();
             TheRnd.GetDefaultCam()->Select();
             Hmx::Rect inv = TheHiResScreen.InvScreenRect();
             Hmx::Rect rndRect;

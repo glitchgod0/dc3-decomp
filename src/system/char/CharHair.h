@@ -57,14 +57,16 @@ public:
         }
 
         void SetRoot(RndTransformable *);
+        RndTransformable *Root() { return mRoot; }
+        const Hmx::Matrix3 &RootMat() { return mRootMat; }
         void SetAngle(float);
+        int HookupFlags() const { return mHookupFlags; }
+        bool ShowSpheres() const { return mShowSpheres; }
+        bool ShowCollide() const { return mShowCollide; }
+        bool ShowPose() const { return mShowPose; }
+        ObjVector<Point> &Points() { return mPoints; }
         void Save(BinStream &) const;
         void Load(BinStreamRev &);
-        RndTransformable *Root() { return mRoot; }
-        Hmx::Matrix3 &RootMat() { return mRootMat; }
-        ObjVector<Point> &Points() { return mPoints; }
-        int NumPoints() const { return mPoints.size(); }
-        Point &PointAt(int i) { return mPoints[i]; }
 
         /** "show the points as spheres" */
         bool mShowSpheres; // 0x0
@@ -104,9 +106,11 @@ public:
 
     OBJ_MEM_OVERLOAD(0x22)
     NEW_OBJ(CharHair)
+    REGISTER_OBJ(CharHair)
 
     void FreezePoseRaw();
-    void Hookup(ObjPtrList<CharCollide> &);
+    void Hookup(ObjPtrList<CharCollide> &collides);
+    void SetManagedHookup(bool h) { mManagedHookup = h; }
 
 protected:
     CharHair();
@@ -118,13 +122,14 @@ protected:
     };
 
     void Hookup();
-    void SetCloth(bool);
-    void FreezePose();
-    float GetFPS();
-    void SimulateInternal(float);
+    //  protected: void Reset(int32_t);
+    void SimulateLoops(int loops, float kFPS);
+    void SimulateInternal(float kFPS);
     void SimulateZeroTime();
-    void DoReset(int);
-    void SimulateLoops(int, float);
+    void SetCloth(bool set);
+    void DoReset(int loops);
+    float GetFPS();
+    void FreezePose();
 
     /** "stiffness of each strand, 1 means absolutely stiff, can't be bent".
         Ranges from 0 to 1. */
