@@ -22,7 +22,7 @@
  *
  ***************************************************************************/
 
-#include <xdk/LIBCMT/sys/types.h>
+#include <xtl.h>
 
 size_t fread(void *, size_t, size_t, FILE *);
 size_t fwrite(const void *, size_t, size_t, FILE *);
